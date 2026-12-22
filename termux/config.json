@@ -1,8 +1,17 @@
 {
+  "data_dir": "/sdcard/Eiko",
+  "cloud_vision": false,
   "allowed_apps": [],
   "blocked_apps": [],
+  "protected_apps": [],
   "confirm_words": ["حذف", "تحويل", "شراء", "دفع", "شحن", "إرسال", "ارسال", "كلمة المرور", "الرقم السري"],
   "blocked_words": ["فرمت", "فورمات", "فرمته"],
   "max_steps": 12,
-  "replay_similarity": 0.85
+  "replay_similarity": 0.85,
+  "local_text_model": "/sdcard/Eiko/models/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "local_vision_model": "/sdcard/Eiko/models/qwen2-vl-2b-instruct-q4_k_m.gguf",
+  "local_vision_mmproj": "/sdcard/Eiko/models/mmproj-qwen2-vl-2b.gguf",
+  "llama_server_cmd": "llama-server",
+  "llama_port_text": 8081,
+  "llama_port_vision": 8082
 }

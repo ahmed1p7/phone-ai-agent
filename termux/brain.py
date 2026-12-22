@@ -1,8 +1,17 @@
 # -*- coding: utf-8 -*-
 """
-العقل: الاتصال بنموذج Gemini Flash وإرجاع قرار واحد بصيغة JSON فقط.
-المفتاح يُقرأ من متغير البيئة GEMINI_API_KEY فقط — لا يُكتب في أي ملف.
-يمكن تغيير النموذج بمتغير البيئة: export PB_MODEL="gemini-2.0-flash"
+طبقة الرؤية السحابية (د) — استدعاء LLM خارجي اختياري تماماً (الخطوة 1).
+
+⚠️ ليس في مسار التشغيل الافتراضي:
+  - هذه الوحدة تُستدعى فقط إذا فشلت الطبقات المحلية (أ-ج) وكان
+    cloud_vision مفعّلاً في config.json (افتراضياً false)،
+  - أو في «وضع التدريب» من training/ (اختياري).
+لا يوجد أي مفتاح API داخل الكود أو الملفات — يُقرأ من متغير البيئة فقط:
+  GEMINI_API_KEY
+ويمكن تغيير النموذج بمتغير البيئة: export EIKO_MODEL="gemini-2.0-flash"
+
+قبل أي إرسال صورة إلى هنا: تكون قد حُجبت حقول كلمات المرور من جهة التطبيق،
+وُسجّل سبب استخدام الصورة في logs/performance.log.
 """
 import base64
 import json
@@ -11,7 +20,7 @@ import re
 import urllib.request
 import urllib.error
 
-MODEL = os.environ.get("PB_MODEL", "gemini-2.5-flash")
+MODEL = os.environ.get("EIKO_MODEL", "gemini-2.5-flash")
 API_KEY = os.environ.get("GEMINI_API_KEY", "")
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -34,7 +43,7 @@ ACTIONS_DOC = """
 - done: {"success": true أو false, "detail": "ملخص بالعربية"} → إعلان انتهاء المهمة
 """
 
-SYSTEM_PROMPT = """أنت «عقل الهاتف»: وكيل ذكي يتحكم بهاتف أندرويد عبر إجراءات.
+SYSTEM_PROMPT = """أنت «إيكو»: وكيل ذكي يتحكم بهاتف أندرويد عبر إجراءات.
 ستصلك في كل مرة: المهمة المطلوبة، شجرة عناصر الشاشة الحالية بصيغة JSON،
 ملخص الخطوات السابقة، وقائمة التطبيقات المتاحة.
 مهمتك: اختيار إجراء واحد فقط تنفذه الآن، أو إعلان انتهاء المهمة.
@@ -50,16 +59,15 @@ SYSTEM_PROMPT = """أنت «عقل الهاتف»: وكيل ذكي يتحكم ب
 5. بعد open_app انتظر 1000-1500 ميلي ثانية حتى يفتح التطبيق.
 6. إذا فشل إجراء جرّب بديلاً منطقياً: scroll ثم إعادة find_and_click، أو back للتراجع.
 7. لا تخترع إجراءات غير القائمة أعلاه، ولا تخترع وسائط غير المذكورة.
-8. إذا طلبت screenshot فستُرفق لك الصورة في الطلب التالي — استعملها للتحقق البصري.
+8. لا تطلب لقطة الشاشة إلا إذا كانت شجرة العناصر غير كافية — الصورة آخر خيار.
 9. عند اكتمال المهمة أو استحالتها: done مع success (true/false) وdetail بالعربية.
 """ + ACTIONS_DOC + """
 صيغة شجرة الشاشة:
-{"ok":true, "app":"...", "activity":"...", "size":[w,h],
- "nodes":[{"id":رقم, "parent":رقم, "cls":"TextView", "text":"...", "desc":"...",
-           "res":"...", "b":[يسار,أعلى,يمين,أسفل], "c":[س_x,س_y],
-           "clickable":true, "editable":true, "scrollable":true}]}
-- b = مستطيل العنصر، c = مركزه (هذه إحداثيات النقر).
-- res = معرف العنصر المختصر، cls = نوع العنصر.
+{"ok":true, "ui_tree":[{"id":رقم,"text":"...","desc":"...","res":"...","c":[س_x,س_y],
+ "clickable":true,"editable":true,"password":true}], "active_package":"...", "activity":"...", "size":[w,h],
+ "nodes":[... نفس العناصر بتفاصيل كاملة ...]}
+- c = مركز العنصر (هذه إحداثيات النقر).
+- password:true يعني حقلاً حساساً (كلمة مرور) — لا تُظهر محتواه في ردودك.
 """
 
 
@@ -67,9 +75,10 @@ def _check_key():
     if not API_KEY:
         raise RuntimeError(
             "مفتاح GEMINI_API_KEY غير موجود.\n"
-            "الطريقة: افتح https://aistudio.google.com واخذ مفتاحاً مجانياً، ثم في Termux:\n"
-            "  echo 'export GEMINI_API_KEY=\"المفتاح_هنا\"' >> ~/.bashrc\n"
-            "  source ~/.bashrc"
+            "هذه الطبقة اختيارية ومطفأة افتراضياً. لتفعيل وضع التدريب السحابي فقط:\n"
+            "  1) خذ مفتاحاً مجانياً من https://aistudio.google.com\n"
+            "  2) echo 'export GEMINI_API_KEY=\"المفتاح_هنا\"' >> ~/.bashrc\n"
+            "  3) source ~/.bashrc"
         )
 
 
@@ -109,7 +118,7 @@ def _clean_json_text(text):
 
 def think(task, screen_json, history="", image_path=None, apps_line=""):
     """
-    المراقبة والتفكير: يأخذ المهمة + الشاشة + ملخص الخطوات،
+    تفكير الرؤية السحابية: يأخذ المهمة + الشاشة + ملخص الخطوات،
     ويعيد قراراً: {"action": "...", "args": {...}, "reason": "..."}
     """
     _check_key()

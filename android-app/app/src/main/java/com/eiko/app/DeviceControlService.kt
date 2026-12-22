@@ -1,4 +1,4 @@
-package com.phonebrain.app
+package com.eiko.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
@@ -7,6 +7,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
@@ -26,8 +29,17 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * «اليد والعين»: خدمة إمكانية الوصول.
- * تقرأ شجرة الواجهة كـ JSON، وتنفذ الإجراءات (نقر، سحب، كتابة، فتح تطبيقات، لقطة شاشة…)
+ * «اليد والعين» في إيكو: خدمة إمكانية الوصول.
+ * شجرة العناصر (هذه الخدمة) هي المصدر الأساسي للمعلومات — قاعدة السرعة رقم 1:
+ * الصورة (ScreenCaptureService) تُستخدم فقط عند فشل الشجرة أو بطلب المستخدم.
+ *
+ * تقرأ شجرة الواجهة كـ JSON:
+ *   - nodes: القائمة الكاملة (للتوافق مع المهام المحفوظة قديماً)
+ *   - ui_tree: نسخة مختصرة (id, text, desc, res, مركز c, خصائص) — للمطابقة السريعة
+ *   - active_package + activity: التطبيق والشاشة الحالية
+ *   - عناصر حقول كلمات المرور تُعلَّم بـ "password": true — ليُحجب مربعها في أي لقطة
+ *
+ * وتنفذ الإجراءات (نقر، سحب، كتابة، فتح تطبيقات، لقطة شاشة احتياطية…)
  * عبر خادم HTTP محلي على 127.0.0.1:8080 يستقبل أوامر وكيل بايثون من Termux.
  */
 class DeviceControlService : AccessibilityService() {
@@ -65,7 +77,7 @@ class DeviceControlService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         connected = true
-        log("تم تفعيل خدمة التحكم")
+        log("تم تفعيل خدمة التحكم (إيكو)")
         startServer()
     }
 
@@ -116,11 +128,12 @@ class DeviceControlService : AccessibilityService() {
         serverOn = false
     }
 
-    // ================= قراءة الشاشة (العين) =================
+    // ================= قراءة الشاشة (الشجرة — المصدر الأساسي) =================
 
     /**
      * قراءة شجرة عناصر الشاشة الحالية كـ JSON.
-     * كل عنصر له رقم id ومستطيل b ومركز c — الوكيل يستخدمها لتحديد ما ينقره.
+     * الرد يحتوي: ui_tree (مختصر) + active_package + activity + size + nodes (الكاملة).
+     * screenshot_base64 يُضاف فقط من ControlServer إذا طُلب صراحة (?screenshot=1).
      */
     fun buildScreenJson(maxNodes: Int = 300): JSONObject {
         val result = onMain(4000) {
@@ -131,22 +144,29 @@ class DeviceControlService : AccessibilityService() {
                 nodeMap.clear()
                 nextNodeId = 1
                 val nodes = JSONArray()
-                walkNode(root, 0, 0, nodes, maxNodes)
+                val uiTree = JSONArray()
+                walkNode(root, 0, 0, nodes, uiTree, maxNodes)
                 val m = resources.displayMetrics
                 JSONObject()
                     .put("ok", true)
-                    .put("app", currentPackage)
+                    .put("app", currentPackage)          // للتوافق مع الإصدار الأول
+                    .put("active_package", currentPackage)
                     .put("activity", currentActivity)
                     .put("size", JSONArray().put(m.widthPixels).put(m.heightPixels))
                     .put("count", nodes.length())
+                    .put("ui_tree", uiTree)
                     .put("nodes", nodes)
             }
         }
         return result ?: JSONObject().put("ok", false).put("error", "انتهت مهلة قراءة الشاشة")
     }
 
-    /** المرور على شجرة العناصر وحفظ العناصر المهمة فقط (نص أو قابلة للنقر…) */
-    private fun walkNode(node: AccessibilityNodeInfo, parentId: Int, depth: Int, out: JSONArray, maxNodes: Int) {
+    /** المرور على شجرة العناصر وحفظ العناصر المهمة فقط (نص أو قابلة للنقر…)
+     *  يبني في نفس المرور: القائمة الكاملة nodes والنسخة المختصرة ui_tree */
+    private fun walkNode(
+        node: AccessibilityNodeInfo, parentId: Int, depth: Int,
+        out: JSONArray, uiTree: JSONArray, maxNodes: Int
+    ) {
         if (out.length() >= maxNodes || depth > 40) return
         try {
             val rect = Rect()
@@ -158,6 +178,7 @@ class DeviceControlService : AccessibilityService() {
             val editable = node.isEditable
             val scrollable = node.isScrollable
             val checkable = node.isCheckable
+            val password = node.isPassword
             val resId = node.viewIdResourceName ?: ""
 
             val interesting = text.isNotEmpty() || desc.isNotEmpty() ||
@@ -179,18 +200,61 @@ class DeviceControlService : AccessibilityService() {
                 if (editable) o.put("editable", true)
                 if (scrollable) o.put("scrollable", true)
                 if (checkable) o.put("checkable", true)
+                if (password) o.put("password", true)
                 out.put(o)
+
+                // النسخة المختصرة لنفس العنصر — ui_tree
+                val u = JSONObject()
+                u.put("id", id)
+                if (text.isNotEmpty()) u.put("text", truncate(text, 120))
+                if (desc.isNotEmpty()) u.put("desc", truncate(desc, 120))
+                if (resId.isNotEmpty()) u.put("res", resId.substringAfterLast('/'))
+                u.put("c", JSONArray().put(rect.centerX()).put(rect.centerY()))
+                if (clickable) u.put("clickable", true)
+                if (editable) u.put("editable", true)
+                if (scrollable) u.put("scrollable", true)
+                if (password) u.put("password", true)
+                uiTree.put(u)
+
                 for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let { walkNode(it, id, depth + 1, out, maxNodes) }
+                    node.getChild(i)?.let { walkNode(it, id, depth + 1, out, uiTree, maxNodes) }
                 }
             } else {
                 // عنصر حاوية غير مهم: نمر على أبنائه فقط
                 for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let { walkNode(it, parentId, depth + 1, out, maxNodes) }
+                    node.getChild(i)?.let { walkNode(it, parentId, depth + 1, out, uiTree, maxNodes) }
                 }
             }
         } catch (e: Exception) {
             // عنصر انتهت صلاحيته أثناء القراءة — نتجاهله بأمان
+        }
+    }
+
+    /**
+     * مستطيلات حقول كلمات المرور الظاهرة الآن — تُسوَّد في أي لقطة شاشة
+     * قبل إرسالها لأي نموذج (قاعدة السرعة رقم 3: حجب الحساس قبل الصورة).
+     */
+    fun passwordRects(): List<Rect> {
+        val rects = onMain(3000) {
+            val root = rootInActiveWindow ?: lastRoot ?: return@onMain emptyList<Rect>()
+            val found = mutableListOf<Rect>()
+            collectPasswordRects(root, found)
+            found
+        }
+        return rects ?: emptyList()
+    }
+
+    private fun collectPasswordRects(node: AccessibilityNodeInfo, out: MutableList<Rect>) {
+        try {
+            if (node.isVisibleToUser && node.isPassword) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                out.add(r)
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { collectPasswordRects(it, out) }
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -209,7 +273,7 @@ class DeviceControlService : AccessibilityService() {
                 "home" -> global(GLOBAL_ACTION_HOME)
                 "recents" -> global(GLOBAL_ACTION_RECENTS)
                 "open_app" -> actOpenApp(args)
-                "screenshot" -> actScreenshot()
+                "screenshot" -> actScreenshot(args.optBoolean("mask", true))
                 "wait" -> actWait(args)
                 "find_and_click" -> actFindAndClick(args)
                 "click_node" -> actClickNode(args)
@@ -260,7 +324,7 @@ class DeviceControlService : AccessibilityService() {
             // "down" = عرض المحتوى الأسفل (الإصبع يصعد)
             "down" -> listOf(cx, cy + dy, cx, cy - dy)
             // "up" = عرض المحتوى الأعلى (الإصبع ينزل)
-            "up" -> listOf(cx, cy - dy, cy + dy)
+            "up" -> listOf(cx, cy - dy, cx, cy + dy)
             "left" -> listOf(cx + dx, cy, cx - dx, cy)
             "right" -> listOf(cx - dx, cy, cx + dx, cy)
             else -> return err("direction يجب أن تكون up أو down أو left أو right")
@@ -289,7 +353,6 @@ class DeviceControlService : AccessibilityService() {
                     clipboardPaste(focused, text)
                 }
             } else {
-                // لا يوجد حقل مفعّل — نحاول لصق النص في آخر حقل قابل للكتابة يملك التركيز الشجري
                 err("لا يوجد حقل كتابة مفعّل — انقر على حقل الكتابة أولاً ثم أعد type")
             }
         }
@@ -300,7 +363,7 @@ class DeviceControlService : AccessibilityService() {
     private fun clipboardPaste(node: AccessibilityNodeInfo, text: String): JSONObject {
         return try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("phonebrain", text))
+            clipboard.setPrimaryClip(ClipData.newPlainText("eiko", text))
             val ok = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             if (ok) okRes("تم لصق النص عبر الحافظة") else err("رفض الحقل الكتابة واللصق")
         } catch (e: Exception) {
@@ -351,8 +414,11 @@ class DeviceControlService : AccessibilityService() {
         return err("لم أجد تطبيقاً باسم: $query — انظر قائمة التطبيقات من /apps")
     }
 
-    /** لقطة الشاشة: تُعاد كصورة JPEG مرمّزة base64 داخل JSON */
-    private fun actScreenshot(): JSONObject {
+    /**
+     * لقطة الشاشة الاحتياطية عبر إمكانية الوصول (الأصل: MediaProjection في
+     * ScreenCaptureService). تُرجع JPEG مرمّزة base64، مع حجب حقول كلمات المرور.
+     */
+    private fun actScreenshot(mask: Boolean): JSONObject {
         val latch = CountDownLatch(1)
         var resultJson: JSONObject? = null
         takeScreenshot(mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
@@ -364,6 +430,8 @@ class DeviceControlService : AccessibilityService() {
                         ?: throw IllegalStateException("تعذر تحويل اللقطة إلى صورة")
                     val software = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
                     hardware.close()
+                    // حجب الحقول الحساسة قبل الخروج بالصورة (إن طُلب الحجب)
+                    if (mask) maskPasswordRects(software)
                     val bos = ByteArrayOutputStream()
                     software.compress(Bitmap.CompressFormat.JPEG, 60, bos)
                     val b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
@@ -371,6 +439,7 @@ class DeviceControlService : AccessibilityService() {
                         .put("ok", true)
                         .put("width", software.width)
                         .put("height", software.height)
+                        .put("masked", mask)
                         .put("image_base64_jpeg", b64)
                     software.recycle()
                 } catch (e: Exception) {
@@ -387,6 +456,18 @@ class DeviceControlService : AccessibilityService() {
         })
         latch.await(5000, TimeUnit.MILLISECONDS)
         return resultJson ?: err("انتهت مهلة التقاط الشاشة")
+    }
+
+    /** تسويد مستطيلات حقول كلمات المرور فوق الصورة */
+    private fun maskPasswordRects(bmp: Bitmap) {
+        try {
+            val rects = passwordRects()
+            if (rects.isEmpty()) return
+            val canvas = Canvas(bmp)
+            val paint = Paint().apply { color = Color.BLACK }
+            for (r in rects) canvas.drawRect(r, paint)
+        } catch (_: Exception) {
+        }
     }
 
     private fun actWait(args: JSONObject): JSONObject {
