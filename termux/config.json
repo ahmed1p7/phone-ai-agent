@@ -1,0 +1,8 @@
+{
+  "allowed_apps": [],
+  "blocked_apps": [],
+  "confirm_words": ["حذف", "تحويل", "شراء", "دفع", "شحن", "إرسال", "ارسال", "كلمة المرور", "الرقم السري"],
+  "blocked_words": ["فرمت", "فورمات", "فرمته"],
+  "max_steps": 12,
+  "replay_similarity": 0.85
+}
