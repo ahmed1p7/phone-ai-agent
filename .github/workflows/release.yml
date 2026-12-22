@@ -2,7 +2,7 @@ name: بناء ونشر تحديث إيكو
 
 on:
   push:
-    branches: ['Yuna', 'main']
+    branches: ['Yuna']   # الفرع الافتراضي فقط — حتى ينشر تعديل واحد إصداراً واحداً
   workflow_dispatch:
 
 permissions:
