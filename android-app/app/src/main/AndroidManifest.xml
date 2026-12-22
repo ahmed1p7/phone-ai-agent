@@ -4,6 +4,9 @@
     <!-- الاتصال المحلي فقط: 127.0.0.1 لا يخرج من الهاتف -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- فحص التحديثات (قناة الإصدارات العامة) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- حتى يستطيع التطبيق فتح أي تطبيق بالاسم ومعرفة قائمة التطبيقات -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
@@ -11,6 +14,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- إعادة جدولة فحص التحديثات بعد إعادة تشغيل الجهاز -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- تثبيت تحديث التطبيق (بعد تنزيل ملف APK) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- اسمح بالاتصال غير المشفر مع 127.0.0.1 فقط (فحص الحالة من الشاشة الرئيسية)
          أندرويد يمنع HTTP غير المشفر افتراضياً — هذا الملف يفتحه للـ loopback حصراً -->
@@ -31,6 +40,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- شاشة التحديث: تفاصيل الإصدار + التحميل + فتح مثبت الحزم -->
+        <activity
+            android:name=".UpdateActivity"
+            android:exported="false"
+            android:label="@string/update_screen_title" />
+
+        <!-- الفحص الدوري للتحديثات + الاستجابة لإقلاع الجهاز -->
+        <receiver
+            android:name=".UpdateCheckReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.eiko.app.action.CHECK_UPDATE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- مشاركة ملف الـ APK المُنزّل مع مثبت الحزم -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- اليد والعين الأساسية: خدمة إمكانية الوصول — شجرة العناصر (المصدر الأول للمعلومات) -->
         <service

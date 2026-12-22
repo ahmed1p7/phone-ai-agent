@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -345,7 +346,7 @@ class DeviceControlService : AccessibilityService() {
             val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (focused != null && focused.isEditable) {
                 val setArgs = Bundle()
-                setArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHAR_SEQUENCE, text)
+                setArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
                 val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
                 if (ok) {
                     okRes("تمت كتابة النص: $text")
@@ -421,7 +422,7 @@ class DeviceControlService : AccessibilityService() {
     private fun actScreenshot(mask: Boolean): JSONObject {
         val latch = CountDownLatch(1)
         var resultJson: JSONObject? = null
-        takeScreenshot(mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(snapshot: AccessibilityService.ScreenshotResult) {
                 try {
                     val hardware = snapshot.hardwareBuffer

@@ -3,6 +3,19 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// مفتاح توقيع الإصدار — نفس المفتاح لكل الإصدارات (حتى يكتمل التحديث فوق النسخة المثبتة)
+def ksPropsFile = rootProject.file('keystore/keystore.properties')
+def ksProps = new Properties()
+if (ksPropsFile.exists()) {
+    ksPropsFile.withInputStream { ksProps.load(it) }
+}
+def ksPath = ksProps['storeFile'] ?: 'keystore/eiko-release.jks'
+def ksExists = rootProject.file(ksPath).exists()
+
+// رقم واسم الإصدار — يمكن تجاوزهما عند البناء: -PversionCode=4 -PversionName=2.2
+def vCode = (project.findProperty('versionCode') ?: '3').toString().toInteger()
+def vName = (project.findProperty('versionName') ?: '2.1').toString()
+
 android {
     namespace 'com.eiko.app'
     compileSdk 34
@@ -11,14 +24,33 @@ android {
         applicationId "com.eiko.app"
         minSdk 30          // أندرويد ١١ وما فوق (هاتفك Android 14 يدعم كل الميزات)
         targetSdk 34
-        versionCode 2
-        versionName "2.0"
+        versionCode vCode
+        versionName vName
+    }
+
+    signingConfigs {
+        release {
+            if (ksExists) {
+                storeFile rootProject.file(ksPath)
+                storePassword ksProps['storePassword'] ?: 'eiko-release'
+                keyAlias ksProps['keyAlias'] ?: 'eiko'
+                keyPassword ksProps['keyPassword'] ?: 'eiko-release'
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            if (ksExists) {
+                signingConfig signingConfigs.release
+            }
         }
+    }
+
+    // نحتاج BuildConfig لقراءة رقم الإصدار داخل فحص التحديثات
+    buildFeatures {
+        buildConfig true
     }
 
     compileOptions {
@@ -34,4 +66,7 @@ android {
 dependencies {
     // خادم HTTP المصغر الذي يستقبل أوامر وكيل بايثون
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
+
+    // FileProvider (لمشاركة ملف التحديث مع مثبت الحزم) + تسجيل المستقبِلات
+    implementation 'androidx.core:core-ktx:1.13.1'
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    مسارات الملف المُنزّل (ملف APK) — يشاركها التطبيق مع مثبت الحزم
+    عبر FileProvider حتى يفتحه النظام للتثبيت.
+-->
+<paths>
+    <external-files-path name="updates" path="Download/" />
+    <files-path name="internal_updates" path="." />
+    <cache-path name="cached_updates" path="." />
+</paths>
