@@ -20,7 +20,7 @@
         android:fillColor="#FFFFFF"
         android:pathData="M50,74.5 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0" />
 
-    <!-- علامة «العقل» -->
+    <!-- علامة حرف E لإيكو -->
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M44,40 L64,40 L64,46 L56,46 L56,64 L52,64 L52,46 L44,46 Z" />

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.PhoneBrain" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.Eiko" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@color/teal_primary</item>
         <item name="android:colorPrimary">@color/teal_primary</item>
         <item name="android:colorAccent">@color/teal_primary</item>
