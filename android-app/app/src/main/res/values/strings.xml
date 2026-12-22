@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">عقل الهاتف</string>
+    <string name="app_title">عقل الهاتف — التحكم الذكي</string>
+    <string name="app_desc">هذا التطبيق هو «اليد والعين»: يقرأ شاشة هاتفك وينقر ويكتب ويفتح التطبيقات، ويستقبل أوامره من وكيل بايثون في Termux عبر اتصال محلي فقط 127.0.0.1:8080</string>
+
+    <string name="status_label">الحالة:</string>
+    <string name="checking">جارٍ الفحص…</string>
+    <string name="status_ok">الخدمة تعمل والخادم جاهز (127.0.0.1:8080) — التطبيق الحالي: %1$s</string>
+    <string name="status_off">الخدمة متوقفة. اضغط «تفعيل خدمة التحكم» ثم فعّل «عقل الهاتف» من قائمة خدمات إمكانية الوصول</string>
+    <string name="status_server_only">الخادم يعمل لكن الخدمة غير مكتملة — أعد التفعيل من إعدادات إمكانية الوصول</string>
+
+    <string name="btn_enable">تفعيل خدمة التحكم</string>
+    <string name="btn_check">إعادة فحص الحالة</string>
+
+    <string name="logs_label">سجل العمليات الأخيرة:</string>
+    <string name="no_logs">لا يوجد سجل بعد</string>
+
+    <string name="how_to">طريقة الاستخدام:\n1) فعّل الخدمة من الزر أعلاه\n2) ثبّت وكيل بايثون في Termux وشغّله\n3) مثال: python agent.py «افتح إنستغرام»\n4) الوضع الصوتي: python agent.py --listen</string>
+
+    <string name="accessibility_description">خدمة تقرأ شاشة الهاتف وتنفذ النقر والكتابة والفتح بناءً على أوامر وكيل ذكي محلي في Termux. لا ترسل أي بيانات للخارج؛ الاتصال فقط عبر localhost داخل الهاتف</string>
+</resources>

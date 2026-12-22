@@ -1,0 +1,569 @@
+package com.phonebrain.app
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * «اليد والعين»: خدمة إمكانية الوصول.
+ * تقرأ شجرة الواجهة كـ JSON، وتنفذ الإجراءات (نقر، سحب، كتابة، فتح تطبيقات، لقطة شاشة…)
+ * عبر خادم HTTP محلي على 127.0.0.1:8080 يستقبل أوامر وكيل بايثون من Termux.
+ */
+class DeviceControlService : AccessibilityService() {
+
+    companion object {
+        const val PORT = 8080
+
+        @Volatile var connected = false
+        @Volatile var serverOn = false
+        @Volatile var currentPackage = ""
+        @Volatile var currentActivity = ""
+
+        private val logs = ArrayDeque<String>(200)
+
+        fun log(line: String) {
+            val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+            synchronized(logs) {
+                logs.addLast("[$time] $line")
+                while (logs.size > 200) logs.removeFirst()
+            }
+        }
+
+        fun getLogs(): List<String> = synchronized(logs) { logs.toList() }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var server: ControlServer? = null
+    private var lastRoot: AccessibilityNodeInfo? = null
+    // ConcurrentHashMap: تُكتب من الخيط الرئيسي عند قراءة الشاشة وتُقرأ من خيط الخادم عند click_node
+    private val nodeMap = ConcurrentHashMap<Int, AccessibilityNodeInfo>()
+    private var nextNodeId = 1
+
+    // ================= دورة حياة الخدمة =================
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        connected = true
+        log("تم تفعيل خدمة التحكم")
+        startServer()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        connected = false
+        stopServer()
+        log("تم إيقاف خدمة التحكم")
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        connected = false
+        stopServer()
+        super.onDestroy()
+    }
+
+    override fun onInterrupt() {
+        log("تمت مقاطعة الخدمة")
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                currentPackage = event.packageName?.toString() ?: currentPackage
+                currentActivity = event.className?.toString() ?: currentActivity
+            }
+        }
+        lastRoot = rootInActiveWindow ?: lastRoot
+    }
+
+    private fun startServer() {
+        if (server != null) return
+        try {
+            server = ControlServer(this).also { it.start() }
+            serverOn = true
+            log("الخادم يعمل على 127.0.0.1:$PORT")
+        } catch (e: Exception) {
+            log("فشل تشغيل الخادم: ${e.message}")
+        }
+    }
+
+    private fun stopServer() {
+        try {
+            server?.stop()
+        } catch (_: Exception) {
+        }
+        server = null
+        serverOn = false
+    }
+
+    // ================= قراءة الشاشة (العين) =================
+
+    /**
+     * قراءة شجرة عناصر الشاشة الحالية كـ JSON.
+     * كل عنصر له رقم id ومستطيل b ومركز c — الوكيل يستخدمها لتحديد ما ينقره.
+     */
+    fun buildScreenJson(maxNodes: Int = 300): JSONObject {
+        val result = onMain(4000) {
+            val root = rootInActiveWindow ?: lastRoot
+            if (root == null) {
+                JSONObject().put("ok", false).put("error", "لا توجد شاشة نشطة — افتح تطبيقاً أو انتظر ثم أعد المحاولة")
+            } else {
+                nodeMap.clear()
+                nextNodeId = 1
+                val nodes = JSONArray()
+                walkNode(root, 0, 0, nodes, maxNodes)
+                val m = resources.displayMetrics
+                JSONObject()
+                    .put("ok", true)
+                    .put("app", currentPackage)
+                    .put("activity", currentActivity)
+                    .put("size", JSONArray().put(m.widthPixels).put(m.heightPixels))
+                    .put("count", nodes.length())
+                    .put("nodes", nodes)
+            }
+        }
+        return result ?: JSONObject().put("ok", false).put("error", "انتهت مهلة قراءة الشاشة")
+    }
+
+    /** المرور على شجرة العناصر وحفظ العناصر المهمة فقط (نص أو قابلة للنقر…) */
+    private fun walkNode(node: AccessibilityNodeInfo, parentId: Int, depth: Int, out: JSONArray, maxNodes: Int) {
+        if (out.length() >= maxNodes || depth > 40) return
+        try {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val visible = node.isVisibleToUser
+            val text = node.text?.toString() ?: ""
+            val desc = node.contentDescription?.toString() ?: ""
+            val clickable = node.isClickable
+            val editable = node.isEditable
+            val scrollable = node.isScrollable
+            val checkable = node.isCheckable
+            val resId = node.viewIdResourceName ?: ""
+
+            val interesting = text.isNotEmpty() || desc.isNotEmpty() ||
+                    clickable || editable || scrollable || checkable
+
+            if (visible && interesting) {
+                val id = nextNodeId++
+                nodeMap[id] = node
+                val o = JSONObject()
+                o.put("id", id)
+                o.put("parent", parentId)
+                o.put("cls", shortClass(node.className?.toString() ?: ""))
+                if (text.isNotEmpty()) o.put("text", truncate(text, 200))
+                if (desc.isNotEmpty()) o.put("desc", truncate(desc, 200))
+                if (resId.isNotEmpty()) o.put("res", resId.substringAfterLast('/'))
+                o.put("b", JSONArray().put(rect.left).put(rect.top).put(rect.right).put(rect.bottom))
+                o.put("c", JSONArray().put(rect.centerX()).put(rect.centerY()))
+                if (clickable) o.put("clickable", true)
+                if (editable) o.put("editable", true)
+                if (scrollable) o.put("scrollable", true)
+                if (checkable) o.put("checkable", true)
+                out.put(o)
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { walkNode(it, id, depth + 1, out, maxNodes) }
+                }
+            } else {
+                // عنصر حاوية غير مهم: نمر على أبنائه فقط
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { walkNode(it, parentId, depth + 1, out, maxNodes) }
+                }
+            }
+        } catch (e: Exception) {
+            // عنصر انتهت صلاحيته أثناء القراءة — نتجاهله بأمان
+        }
+    }
+
+    // ================= تنفيذ الإجراءات (اليد) =================
+
+    fun doAction(action: String, args: JSONObject): JSONObject {
+        log("إجراء: $action")
+        return try {
+            when (action) {
+                "tap" -> actTap(args)
+                "long_click" -> actLongClick(args)
+                "swipe" -> actSwipe(args)
+                "scroll" -> actScroll(args)
+                "type" -> actType(args)
+                "back" -> global(GLOBAL_ACTION_BACK)
+                "home" -> global(GLOBAL_ACTION_HOME)
+                "recents" -> global(GLOBAL_ACTION_RECENTS)
+                "open_app" -> actOpenApp(args)
+                "screenshot" -> actScreenshot()
+                "wait" -> actWait(args)
+                "find_and_click" -> actFindAndClick(args)
+                "click_node" -> actClickNode(args)
+                else -> err("إجراء غير معروف: $action")
+            }
+        } catch (e: Exception) {
+            err("خطأ أثناء التنفيذ: ${e.message}")
+        }
+    }
+
+    private fun actTap(args: JSONObject): JSONObject {
+        if (!args.has("x") || !args.has("y")) return err("tap يحتاج x و y")
+        val x = args.optDouble("x").toFloat()
+        val y = args.optDouble("y").toFloat()
+        val ok = gestureSync(clickGesture(x, y, 60))
+        return if (ok) okRes("تم النقر على ($x, $y)") else err("فشل النقر — قد تكون الإحداثيات خارج الشاشة")
+    }
+
+    private fun actLongClick(args: JSONObject): JSONObject {
+        if (!args.has("x") || !args.has("y")) return err("long_click يحتاج x و y")
+        val x = args.optDouble("x").toFloat()
+        val y = args.optDouble("y").toFloat()
+        val ok = gestureSync(clickGesture(x, y, 700))
+        return if (ok) okRes("تم الضغط المطوّل على ($x, $y)") else err("فشل الضغط المطوّل")
+    }
+
+    private fun actSwipe(args: JSONObject): JSONObject {
+        if (!args.has("x1") || !args.has("y1") || !args.has("x2") || !args.has("y2")) {
+            return err("swipe يحتاج x1 و y1 و x2 و y2")
+        }
+        val x1 = args.optDouble("x1").toFloat()
+        val y1 = args.optDouble("y1").toFloat()
+        val x2 = args.optDouble("x2").toFloat()
+        val y2 = args.optDouble("y2").toFloat()
+        val duration = args.optLong("duration", 300L).coerceIn(100L, 2000L)
+        val ok = gestureSync(swipeGesture(x1, y1, x2, y2, duration))
+        return if (ok) okRes("تم السحب من ($x1,$y1) إلى ($x2,$y2)") else err("فشل السحب")
+    }
+
+    private fun actScroll(args: JSONObject): JSONObject {
+        val direction = args.optString("direction", "down")
+        val m = resources.displayMetrics
+        val cx = args.optDouble("x", m.widthPixels / 2.0).toFloat()
+        val cy = args.optDouble("y", m.heightPixels / 2.0).toFloat()
+        val dx = m.widthPixels * 0.35f
+        val dy = m.heightPixels * 0.35f
+        val coords: List<Float> = when (direction) {
+            // "down" = عرض المحتوى الأسفل (الإصبع يصعد)
+            "down" -> listOf(cx, cy + dy, cx, cy - dy)
+            // "up" = عرض المحتوى الأعلى (الإصبع ينزل)
+            "up" -> listOf(cx, cy - dy, cy + dy)
+            "left" -> listOf(cx + dx, cy, cx - dx, cy)
+            "right" -> listOf(cx - dx, cy, cx + dx, cy)
+            else -> return err("direction يجب أن تكون up أو down أو left أو right")
+        }
+        val ok = gestureSync(swipeGesture(coords[0], coords[1], coords[2], coords[3], 400))
+        return if (ok) okRes("تم التمرير ($direction)") else err("فشل التمرير")
+    }
+
+    /**
+     * كتابة نص — يدعم العربية طبيعياً عبر ACTION_SET_TEXT،
+     * مع بديل تلقائي عبر الحافظة (اللصق) إن رفض الحقل الطريقة الأولى.
+     */
+    private fun actType(args: JSONObject): JSONObject {
+        val text = args.optString("text", "")
+        if (text.isEmpty()) return err("type يحتاج text")
+        val result = onMain(5000) {
+            val root = rootInActiveWindow ?: lastRoot
+            val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) {
+                val setArgs = Bundle()
+                setArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHAR_SEQUENCE, text)
+                val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+                if (ok) {
+                    okRes("تمت كتابة النص: $text")
+                } else {
+                    clipboardPaste(focused, text)
+                }
+            } else {
+                // لا يوجد حقل مفعّل — نحاول لصق النص في آخر حقل قابل للكتابة يملك التركيز الشجري
+                err("لا يوجد حقل كتابة مفعّل — انقر على حقل الكتابة أولاً ثم أعد type")
+            }
+        }
+        return result ?: err("انتهت مهلة الكتابة")
+    }
+
+    /** البديل: وضع النص في الحافظة ثم لصقه في العنصر */
+    private fun clipboardPaste(node: AccessibilityNodeInfo, text: String): JSONObject {
+        return try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("phonebrain", text))
+            val ok = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            if (ok) okRes("تم لصق النص عبر الحافظة") else err("رفض الحقل الكتابة واللصق")
+        } catch (e: Exception) {
+            err("فشل اللصق: ${e.message}")
+        }
+    }
+
+    private fun global(actionCode: Int): JSONObject {
+        val ok = performGlobalAction(actionCode)
+        return if (ok) okRes("تم تنفيذ الإجراء العام") else err("فشل الإجراء العام")
+    }
+
+    /** فتح تطبيق بالاسم العربي/الإنجليزي أو باسم الحزمة */
+    private fun actOpenApp(args: JSONObject): JSONObject {
+        val query = args.optString("app", args.optString("package", ""))
+        if (query.isEmpty()) return err("open_app يحتاج app (اسم التطبيق أو الحزمة)")
+        val pm = packageManager
+
+        // ١) إن كان المدخل اسم حزمة مباشراً مثل com.instagram.android
+        val direct = try {
+            pm.getLaunchIntentForPackage(query)
+        } catch (e: Exception) {
+            null
+        }
+        if (direct != null) {
+            direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(direct)
+            Thread.sleep(600)
+            return okRes("تم فتح $query")
+        }
+
+        // ٢) البحث بالاسم الظاهر (الليبل)
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val activities = pm.queryIntentActivities(main, 0)
+        val nq = normalizeArabic(query)
+        for (info in activities) {
+            val label = info.loadLabel(pm).toString()
+            if (normalizeArabic(label).contains(nq)) {
+                val intent = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                    Thread.sleep(600)
+                    return okRes("تم فتح $label (${info.activityInfo.packageName})")
+                }
+            }
+        }
+        return err("لم أجد تطبيقاً باسم: $query — انظر قائمة التطبيقات من /apps")
+    }
+
+    /** لقطة الشاشة: تُعاد كصورة JPEG مرمّزة base64 داخل JSON */
+    private fun actScreenshot(): JSONObject {
+        val latch = CountDownLatch(1)
+        var resultJson: JSONObject? = null
+        takeScreenshot(mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+            override fun onSuccess(snapshot: AccessibilityService.ScreenshotResult) {
+                try {
+                    val hardware = snapshot.hardwareBuffer
+                        ?: throw IllegalStateException("لا يوجد مخزن للصورة")
+                    val hwBitmap = Bitmap.wrapHardwareBuffer(hardware, null)
+                        ?: throw IllegalStateException("تعذر تحويل اللقطة إلى صورة")
+                    val software = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    hardware.close()
+                    val bos = ByteArrayOutputStream()
+                    software.compress(Bitmap.CompressFormat.JPEG, 60, bos)
+                    val b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+                    resultJson = JSONObject()
+                        .put("ok", true)
+                        .put("width", software.width)
+                        .put("height", software.height)
+                        .put("image_base64_jpeg", b64)
+                    software.recycle()
+                } catch (e: Exception) {
+                    resultJson = err("فشل معالجة اللقطة: ${e.message}")
+                } finally {
+                    latch.countDown()
+                }
+            }
+
+            override fun onFailure(errorCode: Int) {
+                resultJson = err("فشل التقاط الشاشة (رمز الخطأ $errorCode)")
+                latch.countDown()
+            }
+        })
+        latch.await(5000, TimeUnit.MILLISECONDS)
+        return resultJson ?: err("انتهت مهلة التقاط الشاشة")
+    }
+
+    private fun actWait(args: JSONObject): JSONObject {
+        val ms = args.optLong("ms", 1000L).coerceIn(100L, 5000L)
+        Thread.sleep(ms)
+        return okRes("انتظرنا $ms ميلي ثانية")
+    }
+
+    /**
+     * البحث عن عنصر بنصه ثم النقر عليه.
+     * ملاحظة مهمة: البحث يحدث على الخيط الرئيسي، أما الإيماءة فتُرسل من خيط الخادم —
+     * لأن نتيجة الإيماءة تُسلَّم على الخيط الرئيسي نفسه، وإرسالها منه يسبب جموداً حتى المهلة.
+     */
+    private fun actFindAndClick(args: JSONObject): JSONObject {
+        val query = args.optString("text",
+            args.optString("desc", args.optString("q", "")))
+        if (query.isEmpty()) return err("find_and_click يحتاج text (نص العنصر الظاهر)")
+        val rect = onMain(4000) {
+            val root = rootInActiveWindow ?: lastRoot ?: return@onMain null
+            val target = findNode(root, query) ?: return@onMain null
+            val r = Rect()
+            try {
+                target.getBoundsInScreen(r)
+                r
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (rect == null) {
+            return err("لم أجد عنصراً يحتوي: $query — جرّب scroll ثم أعد المحاولة")
+        }
+        val x = rect.centerX().toFloat()
+        val y = rect.centerY().toFloat()
+        val ok = gestureSync(clickGesture(x, y, 60))
+        return if (ok) okRes("تم النقر على '$query' في ($x,$y)") else err("فشل النقر على '$query'")
+    }
+
+    /** النقر على عنصر برقمه id من آخر قراءة شاشة (قراءة العنصر على الخيط الرئيسي ثم الإيماءة من خيط الخادم) */
+    private fun actClickNode(args: JSONObject): JSONObject {
+        val id = args.optInt("id", -1)
+        if (id == -1) return err("click_node يحتاج id من شجرة الشاشة")
+        val rect = onMain(3000) {
+            val node = nodeMap[id] ?: return@onMain null
+            val r = Rect()
+            try {
+                node.getBoundsInScreen(r)
+                r
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (rect == null) {
+            return err("لا يوجد عنصر بهذا الرقم أو انتهت صلاحيته — أعد قراءة الشاشة بـ /screen")
+        }
+        val ok = gestureSync(clickGesture(rect.centerX().toFloat(), rect.centerY().toFloat(), 60))
+        return if (ok) okRes("تم النقر على العنصر رقم $id") else err("فشل النقر على العنصر $id")
+    }
+
+    // ================= أدوات مساعدة =================
+
+    /** قائمة التطبيقات القابلة للفتح (اسم + حزمة) */
+    fun appsJson(): JSONObject {
+        val pm = packageManager
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val activities = pm.queryIntentActivities(main, 0)
+        val arr = JSONArray()
+        for (info in activities) {
+            try {
+                val o = JSONObject()
+                o.put("app", info.loadLabel(pm).toString())
+                o.put("package", info.activityInfo.packageName)
+                arr.put(o)
+            } catch (_: Exception) {
+            }
+        }
+        return JSONObject().put("ok", true).put("apps", arr)
+    }
+
+    /** البحث في الشجرة عن عنصر بنص أو وصف أو معرف قريب من الاستعلام */
+    private fun findNode(root: AccessibilityNodeInfo, query: String): AccessibilityNodeInfo? {
+        val nq = normalizeArabic(query)
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = 0
+
+        fun visit(node: AccessibilityNodeInfo) {
+            if (bestScore == 100) return
+            val text = node.text?.toString() ?: ""
+            val desc = node.contentDescription?.toString() ?: ""
+            val res = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+            for (s in listOf(text, desc, res)) {
+                if (s.isEmpty()) continue
+                val ns = normalizeArabic(s)
+                if (ns == nq) {
+                    best = node
+                    bestScore = 100
+                    return
+                }
+                if (ns.contains(nq)) {
+                    val score = nq.length * 100 / ns.length
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = node
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { visit(it) }
+            }
+        }
+        visit(root)
+        return if (bestScore >= 40) best else null
+    }
+
+    /** تشغيل كتلة على الخيط الرئيسي وانتظار نتيجتها (قراءة العقد يجب أن تحدث فيه) */
+    private fun <T> onMain(timeoutMs: Long, block: () -> T): T? {
+        var result: T? = null
+        val latch = CountDownLatch(1)
+        mainHandler.post {
+            result = block()
+            latch.countDown()
+        }
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return result
+    }
+
+    /** تنفيذ إيماءة وانتظار اكتمالها فعلياً قبل الرد على الوكيل */
+    private fun gestureSync(gesture: GestureDescription, timeoutMs: Long = 3000): Boolean {
+        val latch = CountDownLatch(1)
+        var completed = false
+        dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                completed = true
+                latch.countDown()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                latch.countDown()
+            }
+        }, null)
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return completed
+    }
+
+    private fun clickGesture(x: Float, y: Float, duration: Long): GestureDescription {
+        val path = Path()
+        path.moveTo(x, y)
+        val stroke = GestureDescription.StrokeDescription(path, 0, duration)
+        return GestureDescription.Builder().addStroke(stroke).build()
+    }
+
+    private fun swipeGesture(x1: Float, y1: Float, x2: Float, y2: Float, duration: Long): GestureDescription {
+        val path = Path()
+        path.moveTo(x1, y1)
+        path.lineTo(x2, y2)
+        val stroke = GestureDescription.StrokeDescription(path, 0, duration)
+        return GestureDescription.Builder().addStroke(stroke).build()
+    }
+
+    private fun shortClass(full: String): String {
+        return if (full.contains('.')) full.substringAfterLast('.') else full
+    }
+
+    private fun truncate(s: String, max: Int): String {
+        return if (s.length <= max) s else s.substring(0, max) + "…"
+    }
+
+    /** توحيد النص العربي للمقارنة (إزالة التشكيل وتوحيد الهمزات) */
+    private fun normalizeArabic(s: String): String {
+        var t = s.lowercase(Locale.getDefault())
+        t = t.replace(Regex("[\\u064B-\\u0652]"), "")
+        t = t.replace("ـ", "") // إزالة حرف التطويل (U+0640)
+        t = t.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+        t = t.replace("ة", "ه").replace("ى", "ي")
+        return t.trim()
+    }
+
+    private fun okRes(detail: String): JSONObject = JSONObject().put("ok", true).put("detail", detail)
+
+    private fun err(msg: String): JSONObject = JSONObject().put("ok", false).put("error", msg)
+}
