@@ -25,14 +25,18 @@ jobs:
       - name: تجهيز حزم Android SDK
         run: |
           set -e
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          if ! sdkmanager --list_installed 2>/dev/null | grep -q 'platforms;android-34'; then
-            sdkmanager "platforms;android-34"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)"
           fi
-          if ! sdkmanager --list_installed 2>/dev/null | grep -q 'build-tools;34.0.0'; then
-            sdkmanager "build-tools;34.0.0"
+          echo "sdkmanager: $SDKMANAGER"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" --list_installed 2>/dev/null | grep -q 'platforms;android-34' || "$SDKMANAGER" "platforms;android-34"
+            "$SDKMANAGER" --list_installed 2>/dev/null | grep -q 'build-tools;34.0.0' || "$SDKMANAGER" "build-tools;34.0.0"
           fi
-          sdkmanager --list_installed 2>/dev/null | grep -E 'platforms;android-34|build-tools;34' || true
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
+          ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
 
       - name: حساب رقم الإصدار التالي
         id: ver
