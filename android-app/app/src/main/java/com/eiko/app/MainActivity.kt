@@ -85,7 +85,7 @@ class MainActivity : Activity() {
         updateChecking = true
         if (manual) Toast.makeText(this, R.string.update_checking, Toast.LENGTH_SHORT).show()
 
-        UpdateChecker.check { result ->
+        UpdateChecker.check(force = manual) { result ->
             handler.post {
                 result.onSuccess { info ->
                     updateChecking = false

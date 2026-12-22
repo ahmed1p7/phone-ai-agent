@@ -19,7 +19,7 @@ class UpdateCheckReceiver : BroadcastReceiver() {
         }
 
         val pending = goAsync()
-        UpdateChecker.check { result ->
+        UpdateChecker.check(force = false) { result ->
             result.onSuccess { info ->
                 if (info != null) {
                     Log.i("EikoUpdate", "يوجد تحديث متاح: " + info.versionName)

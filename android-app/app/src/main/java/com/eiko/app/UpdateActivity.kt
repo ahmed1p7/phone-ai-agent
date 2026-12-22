@@ -113,7 +113,7 @@ class UpdateActivity : Activity() {
             // وصلنا بدون بيانات → نفحص القناة مباشرة
             versionText.text = getString(R.string.update_checking)
             btnDownload.isEnabled = false
-            UpdateChecker.check { result ->
+            UpdateChecker.check(force = true) { result ->
                 handler.post {
                     result.onSuccess { found ->
                         if (found == null) {
