@@ -43,11 +43,13 @@ jobs:
         run: |
           set -euo pipefail
           CODE=$(grep -E '^versionCode=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
-          NAME=$(grep -E '^versionName=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
+          BASE=$(grep -E '^versionName=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
           CHANNEL=https://raw.githubusercontent.com/ahmed1p7/phone-ai-agent-releases/main/version.json
           LATEST=$(curl -sS --max-time 20 "$CHANNEL" | jq -r '.versionCode // 0' 2>/dev/null || echo 0)
           if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then LATEST=0; fi
           if [ "$LATEST" -ge "$CODE" ]; then CODE=$((LATEST + 1)); fi
+          # اسم الإصدار = الأساس + الرقم (مثال: 2.1.4) — فريد لكل إصدار منشور
+          NAME="$BASE.$CODE"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "الإصدار $NAME — الرمز $CODE"
@@ -67,8 +69,11 @@ jobs:
           NAME=${{ steps.ver.outputs.name }}
           APK=android-app/app/build/outputs/apk/release/app-release.apk
           REPO=ahmed1p7/phone-ai-agent-releases
+          BRANCH=$(gh api "repos/$REPO" --jq .default_branch)
           NOTES=$(git log -8 --pretty=format:'- %s')
-          SIZE=$(stat -c%s "$APK")
+          # اسم الملف المنشور يطابق الرابط داخل البيان
+          cp "$APK" "eiko-$NAME.apk"
+          SIZE=$(stat -c%s "eiko-$NAME.apk")
           APK_URL="https://github.com/$REPO/releases/download/v$CODE/eiko-$NAME.apk"
 
           # البيان العام version.json — التطبيق يقرأه من raw.githubusercontent
@@ -79,19 +84,19 @@ jobs:
 
           # 1) الإصدار مع ملف APK (صفحة إصدارات يراها الناس)
           if gh release view "v$CODE" --repo "$REPO" > /dev/null 2>&1; then
-            gh release upload "v$CODE" "$APK" version.json --repo "$REPO" --clobber
+            gh release upload "v$CODE" "eiko-$NAME.apk" version.json --repo "$REPO" --clobber
             gh release edit "v$CODE" --repo "$REPO" --notes "$NOTES"
           else
-            gh release create "v$CODE" "$APK" version.json --repo "$REPO" --title "إيكو $NAME" --notes "$NOTES"
+            gh release create "v$CODE" "eiko-$NAME.apk" version.json --repo "$REPO" --title "إيكو $NAME" --notes "$NOTES"
           fi
 
           # 2) تحديث البيان في جذر المستودع العام
           SHA=$(gh api "repos/$REPO/contents/version.json" --jq .sha 2>/dev/null || true)
           B64=$(base64 -w0 version.json)
           if [ -n "$SHA" ]; then
-            jq -n --arg msg "release: v$CODE" --arg content "$B64" --arg sha "$SHA" '{message:$msg,content:$content,sha:$sha,branch:"main"}' > payload.json
+            jq -n --arg msg "release: v$CODE" --arg content "$B64" --arg sha "$SHA" '{message:$msg,content:$content,sha:$sha,branch:$BRANCH}' > payload.json
           else
-            jq -n --arg msg "release: v$CODE" --arg content "$B64" '{message:$msg,content:$content,branch:"main"}' > payload.json
+            jq -n --arg msg "release: v$CODE" --arg content "$B64" '{message:$msg,content:$content,branch:$BRANCH}' > payload.json
           fi
           gh api "repos/$REPO/contents/version.json" --method PUT --input payload.json --jq '.content.sha'
 

@@ -174,10 +174,13 @@ class UpdateActivity : Activity() {
         progressText.visibility = View.VISIBLE
         progressText.text = getString(R.string.download_desc)
 
+        // ملاحظة: RECEIVER_EXPORTED لأن إشعار اكتمال التنزيل يصدر من تطبيق النظام
+        // (مزوّد التنزيلات) وهو UID مختلف — ومع ذلك نتحقق من رقم التنزيل وحالته
+        // قبل أي إجراء، فلا يمكن التلاعب به من تطبيق آخر.
         ContextCompat.registerReceiver(
             this, downloadReceiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_EXPORTED
         )
         receiverRegistered = true
         handler.post(progressPoll)
