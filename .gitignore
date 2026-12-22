@@ -14,5 +14,7 @@ __pycache__/
 
 # ملفات تشغيل تُنشأ محلياً — لا تُرفع للمستودع
 termux/tasks.db
+termux/trajectories.db
 termux/screens/
 termux/config.json.bak
+termux/eiko_data/
