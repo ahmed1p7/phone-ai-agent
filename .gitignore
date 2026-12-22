@@ -1,0 +1,18 @@
+# Gradle / Android Studio
+.gradle/
+build/
+android-app/app/build/
+local.properties
+.idea/
+*.iml
+*.apk
+*.aab
+
+# Python
+__pycache__/
+*.pyc
+
+# ملفات تشغيل تُنشأ محلياً — لا تُرفع للمستودع
+termux/tasks.db
+termux/screens/
+termux/config.json.bak
