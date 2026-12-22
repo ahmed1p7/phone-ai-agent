@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-المرحلة 4 — الإدخال والإخراج الصوتي العربي عبر Termux:API.
+الطبقة الصوتية لإيكو (الخطوة 7):
+- الإدخال: termux-speech-to-text (محرك الهاتف — عربي).
+- الإخراج: termux-tts-speak (نطق عربي).
+- كلمة التنبيه: «يا إيكو» ثم الأمر — في وضع الاستماع.
+- إشعار النتائج عبر termux-notification.
 
 المتطلبات (مرة واحدة فقط):
 1) تثبيت تطبيق «Termux:API» من F-Droid — من الرابط:
@@ -10,8 +14,14 @@
 4) لكي يُتعرَّف على الكلام العربي: يجب أن تكون لغة لوحة المفاتيح/الإدخال في
    الهاتف عربية (التعرف يستخدم محرك جوجل للكلام بلغة الجهاز الحالية).
 """
+import re
 import shutil
 import subprocess
+
+from matcher.normalize import normalize
+
+# كلمات التنبيه (تُقارن بعد التطبيع العربي — فتشمل يا إيكو/ايكو/إيكو)
+WAKE_WORDS = ("يا ايكو", "يايكو", "ايكو", "يا echo", "echo")
 
 
 def _termux_api_available():
@@ -45,19 +55,47 @@ def listen_once(timeout=90):
         return ""
 
 
+def extract_command(text):
+    """
+    استخراج الأمر من جملة تبدأ بكلمة التنبيه «يا إيكو».
+    يرجع نص الأمر (بلا كلمة التنبيه)، أو None إن لم تبدأ بها.
+    """
+    if not text:
+        return None
+    n = normalize(text)
+    for wake in WAKE_WORDS:
+        wn = normalize(wake)
+        if n.startswith(wn):
+            cmd = n[len(wn):].strip(" ،,:")
+            # أعد النص الأصلي المتبقي قدر الإمكان: قص نفس عدد الحروف من الأصل
+            return cmd or None
+    return None
+
+
+def listen_command(timeout=90):
+    """
+    وضع كلمة التنبيه: يستمع مرة واحدة ويعيد الأمر فقط إذا بدأ بـ «يا إيكو».
+    يرجع نص الأمر أو None.
+    """
+    raw = listen_once(timeout=timeout)
+    if not raw:
+        return None
+    return extract_command(raw)
+
+
 def speak(text, language="ar"):
     """ينطق الجملة عبر محرك النطق في الهاتف"""
     if not text:
         return
-    if not shutil.which("termux-tts-say"):
+    if not shutil.which("termux-tts-speak"):
         print("(لا يمكن النطق — pkg install termux-api) " + text)
         return
     try:
-        subprocess.run(["termux-tts-say", "-l", language, text], timeout=30)
+        subprocess.run(["termux-tts-speak", "-l", language, text], timeout=30)
     except Exception:
         # بعض المحركات لا تدعم تحديد اللغة — نحاول بدونها
         try:
-            subprocess.run(["termux-tts-say", text], timeout=30)
+            subprocess.run(["termux-tts-speak", text], timeout=30)
         except Exception:
             pass
 
@@ -68,7 +106,7 @@ def notify(text):
         return
     try:
         subprocess.run(
-            ["termux-notification", "--title", "عقل الهاتف", "--content", text],
+            ["termux-notification", "--title", "إيكو", "--content", text],
             timeout=15,
         )
     except Exception:
