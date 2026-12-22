@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-المرحلة 5 — الأمان:
-- قائمة التطبيقات المسموحة/الممنوعة (config.json)
-- طلب تأكيد قبل الأوامر والإجراءات الخطيرة
-- كلمات تفتيش في نص الأمر ترفضه أو تطلب تأكيده قبل البدء
+الأمان في إيكو (الخطوة 8):
+- قائمة التطبيقات المحمية (بنوك ومحافظ) — قابلة للتعديل من config.json
+- قائمة ممنوعة نهائياً / قائمة مسموحة
+- طلب تأكيد قبل: إرسال، حذف، دفع، شراء، كلمات المرور… (confirm_words)
+- كلمات تفتيش في نص الأمر ترفضه فوراً (blocked_words مثل الفرمت)
+- لا اتصال إنترنت في الوكيل — الرؤية السحابية مطفأة افتراضياً (cloud_vision)
+- كل البيانات في /sdcard/Eiko/ فقط (data_dir)
 """
 import json
 import os
@@ -12,19 +15,38 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
 
 DEFAULTS = {
+    # مجلد البيانات: كل ملفات إيكو (قواعد، سجلات، لقطات، نماذج) هنا فقط
+    "data_dir": "/sdcard/Eiko",
+    # مفتاح ميزة الرؤية السحابية (الطبقة د): مطفأ افتراضياً —
+    # مسار التشغيل بلا أي اتصال خارجي. يشغّلها المستخدم يدوياً وقت الحاجة فقط.
+    "cloud_vision": False,
     # فارغة = كل التطبيقات مسموحة. لو وضعت أسماء حزم هنا:
     # فالتطبيقات خارجها تحتاج تأكيداً قبل الفتح.
     "allowed_apps": [],
     # ممنوعة نهائياً — انسخ اسم الحزمة من قائمة /apps وضعها هنا.
     "blocked_apps": [],
+    # تطبيقات محمية (بنوك، محافظ، تطبيقات حساسة): ممنوعة على الوكيل مثل
+    # السوداء القاتمة — ضع فيها أسماء حزم تطبيقاتك البنكية بالضبط كما
+    # تظهر في GET /apps ثم راجعها كلما ثبّتت تطبيقاً مالياً جديداً.
+    "protected_apps": [],
     # أي من هذه الكلمات في نص الأمر أو في نص يوشك الوكيل لكتابته → طلب تأكيد.
-    "confirm_words": ["حذف", "تحويل", "شراء", "دفع", "شحن", "إرسال", "ارسال", "كلمة المرور", "الرقم السري"],
+    "confirm_words": ["حذف", "تحويل", "شراء", "دفع", "شحن", "إرسال", "ارسال",
+                       "كلمة المرور", "الرقم السري"],
     # أي من هذه الكلمات في نص الأمر → رفض فوري.
     "blocked_words": ["فرمت", "فورمات", "فرمته"],
-    # أقصى عدد خطوات للنموذج في المهمة الواحدة (حماية من الدوران اللانهائي).
+    # أقصى عدد خطوات لأي طبقة نموذج في المهمة الواحدة (حماية من الدوران اللانهائي).
     "max_steps": 12,
     # حد التشابه لإعادة استخدام مهمة محفوظة (0.85 = تشابه 85%).
     "replay_similarity": 0.85,
+    # الطبقة (ج): النموذج النصي المحلي Qwen2.5-1.5B (gguf) عبر llama.cpp
+    "local_text_model": "/sdcard/Eiko/models/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    # الطبقة (هـ): نموذج الرؤية المحلي Qwen2-VL-2B + ملف الإسقاط البصري mmproj
+    "local_vision_model": "/sdcard/Eiko/models/qwen2-vl-2b-instruct-q4_k_m.gguf",
+    "local_vision_mmproj": "/sdcard/Eiko/models/mmproj-qwen2-vl-2b.gguf",
+    # أمر خادم llama.cpp (يبنى من المصدر في Termux) ومنفذا الطبقتين المحليتين
+    "llama_server_cmd": "llama-server",
+    "llama_port_text": 8081,
+    "llama_port_vision": 8082,
 }
 
 
@@ -47,7 +69,7 @@ CONFIG = load_config()
 
 
 def _contains(haystack, needle):
-    return needle.lower() in haystack.lower()
+    return needle.lower() in (haystack or "").lower()
 
 
 def check_command(task):
@@ -64,24 +86,36 @@ def check_command(task):
     return "allow", ""
 
 
+def _app_in_list(app_query, app_list):
+    """هل اسم التطبيق/الحزمة يطابق أحد عناصر القائمة؟ (بكلا الاتجاهين)"""
+    q = (app_query or "").lower()
+    if not q:
+        return None
+    for item in app_list:
+        it = str(item).lower()
+        if it and (it in q or q in it):
+            return item
+    return None
+
+
 def check_app(app_query):
     """
     فحص فتح تطبيق. يرجع (القرار, السبب).
-    - القائمة السوداء → رفض فوري.
+    - قائمة المحمية (بنوك/محافظ) أو الممنوعة → رفض فوري.
     - القائمة البيضاء فارغة → سماح.
     - القائمة البيضاء ممتلئة والتطبيق خارجها → طلب تأكيد.
     """
-    q = (app_query or "").lower()
-    if not q:
-        return "allow", ""
-    for blocked in CONFIG.get("blocked_apps", []):
-        if blocked.lower() in q or q in blocked.lower():
-            return "deny", "التطبيق «{}» في القائمة الممنوعة".format(app_query)
+    hit = _app_in_list(app_query, CONFIG.get("protected_apps", []))
+    if hit:
+        return "deny", "التطبيق «{}» محمي (في قائمة protected_apps)".format(app_query)
+    hit = _app_in_list(app_query, CONFIG.get("blocked_apps", []))
+    if hit:
+        return "deny", "التطبيق «{}» في القائمة الممنوعة".format(app_query)
     allowed = CONFIG.get("allowed_apps", [])
     if allowed:
-        for a in allowed:
-            if a.lower() in q or q in a.lower():
-                return "allow", ""
+        hit = _app_in_list(app_query, allowed)
+        if hit:
+            return "allow", ""
         return "ask", "التطبيق «{}» ليس في قائمة التطبيقات المسموحة".format(app_query)
     return "allow", ""
 
