@@ -42,8 +42,8 @@ jobs:
         id: ver
         run: |
           set -euo pipefail
-          CODE=$(grep -oE 'versionCode [0-9]+' android-app/app/build.gradle | head -1 | grep -oE '[0-9]+')
-          NAME=$(grep -oE 'versionName "[^"]+"' android-app/app/build.gradle | head -1 | sed 's/versionName "//; s/"//')
+          CODE=$(grep -E '^versionCode=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
+          NAME=$(grep -E '^versionName=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
           CHANNEL=https://raw.githubusercontent.com/ahmed1p7/phone-ai-agent-releases/main/version.json
           LATEST=$(curl -sS --max-time 20 "$CHANNEL" | jq -r '.versionCode // 0' 2>/dev/null || echo 0)
           if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then LATEST=0; fi

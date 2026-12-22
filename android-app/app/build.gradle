@@ -12,9 +12,14 @@ if (ksPropsFile.exists()) {
 def ksPath = ksProps['storeFile'] ?: 'keystore/eiko-release.jks'
 def ksExists = rootProject.file(ksPath).exists()
 
-// رقم واسم الإصدار — يمكن تجاوزهما عند البناء: -PversionCode=4 -PversionName=2.2
-def vCode = (project.findProperty('versionCode') ?: '3').toString().toInteger()
-def vName = (project.findProperty('versionName') ?: '2.1').toString()
+// رقم واسم الإصدار من version.properties (يمكن تجاوزهما: -PversionCode=4 -PversionName=2.2)
+def versionPropsFile = rootProject.file('version.properties')
+def versionProps = new Properties()
+if (versionPropsFile.exists()) {
+    versionPropsFile.withInputStream { versionProps.load(it) }
+}
+def vCode = (project.findProperty('versionCode') ?: versionProps['versionCode'] ?: '3').toString().toInteger()
+def vName = (project.findProperty('versionName') ?: versionProps['versionName'] ?: '2.1').toString()
 
 android {
     namespace 'com.eiko.app'
