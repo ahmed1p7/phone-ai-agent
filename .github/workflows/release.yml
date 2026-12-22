@@ -1,0 +1,104 @@
+name: بناء ونشر تحديث إيكو
+
+on:
+  push:
+    branches: ['Yuna', 'main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: بناء APK ونشره على قناة التحديث
+    runs-on: ubuntu-latest
+    steps:
+      - name: سحب الكود
+        uses: actions/checkout@v4
+
+      - name: تجهيز Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: تجهيز حزم Android SDK
+        run: |
+          set -e
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)"
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" --list_installed 2>/dev/null | grep -q 'platforms;android-34' || "$SDKMANAGER" "platforms;android-34"
+            "$SDKMANAGER" --list_installed 2>/dev/null | grep -q 'build-tools;34.0.0' || "$SDKMANAGER" "build-tools;34.0.0"
+          fi
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
+          ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
+
+      - name: حساب رقم الإصدار التالي
+        id: ver
+        run: |
+          set -euo pipefail
+          CODE=$(grep -E '^versionCode=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
+          BASE=$(grep -E '^versionName=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
+          CHANNEL=https://raw.githubusercontent.com/ahmed1p7/phone-ai-agent-releases/main/version.json
+          LATEST=$(curl -sS --max-time 20 "$CHANNEL" | jq -r '.versionCode // 0' 2>/dev/null || echo 0)
+          if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then LATEST=0; fi
+          if [ "$LATEST" -ge "$CODE" ]; then CODE=$((LATEST + 1)); fi
+          # اسم الإصدار = الأساس + الرقم (مثال: 2.1.4) — فريد لكل إصدار منشور
+          NAME="$BASE.$CODE"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "الإصدار $NAME — الرمز $CODE"
+
+      - name: بناء APK موقّع
+        run: |
+          cd android-app
+          ./gradlew assembleRelease -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }}
+          ls -la app/build/outputs/apk/release/
+
+      - name: نشر الإصدار على قناة التحديث
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          CODE=${{ steps.ver.outputs.code }}
+          NAME=${{ steps.ver.outputs.name }}
+          APK=android-app/app/build/outputs/apk/release/app-release.apk
+          REPO=ahmed1p7/phone-ai-agent-releases
+          BRANCH=$(gh api "repos/$REPO" --jq .default_branch)
+          NOTES=$(git log -8 --pretty=format:'- %s')
+          # اسم الملف المنشور يطابق الرابط داخل البيان
+          cp "$APK" "eiko-$NAME.apk"
+          SIZE=$(stat -c%s "eiko-$NAME.apk")
+          APK_URL="https://github.com/$REPO/releases/download/v$CODE/eiko-$NAME.apk"
+
+          # البيان العام version.json — التطبيق يقرأه من raw.githubusercontent
+          jq -n --argjson code "$CODE" --arg name "$NAME" --arg notes "$NOTES" \
+                --arg apk "$APK_URL" --argjson size "$SIZE" \
+                '{versionCode:$code, versionName:$name, notes:$notes, apkUrl:$apk, apkSize:$size, publishedAt:(now|todateiso8601)}' > version.json
+          cat version.json
+
+          # 1) الإصدار مع ملف APK (صفحة إصدارات يراها الناس)
+          if gh release view "v$CODE" --repo "$REPO" > /dev/null 2>&1; then
+            gh release upload "v$CODE" "eiko-$NAME.apk" version.json --repo "$REPO" --clobber
+            gh release edit "v$CODE" --repo "$REPO" --notes "$NOTES"
+          else
+            gh release create "v$CODE" "eiko-$NAME.apk" version.json --repo "$REPO" --title "إيكو $NAME" --notes "$NOTES"
+          fi
+
+          # 2) تحديث البيان في جذر المستودع العام
+          SHA=$(gh api "repos/$REPO/contents/version.json" --jq .sha 2>/dev/null || true)
+          B64=$(base64 -w0 version.json)
+          if [ -n "$SHA" ]; then
+            jq -n --arg msg "release: v$CODE" --arg content "$B64" --arg sha "$SHA" --arg targetBranch "$BRANCH" '{message:$msg,content:$content,sha:$sha,branch:$targetBranch}' > payload.json
+          else
+            jq -n --arg msg "release: v$CODE" --arg content "$B64" --arg targetBranch "$BRANCH" '{message:$msg,content:$content,branch:$targetBranch}' > payload.json
+          fi
+          gh api "repos/$REPO/contents/version.json" --method PUT --input payload.json --jq '.content.sha'
+
+          echo '--- نُشر الإصدار ---'
+          gh release view "v$CODE" --repo "$REPO" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'

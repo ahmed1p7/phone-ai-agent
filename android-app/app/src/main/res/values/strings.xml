@@ -14,6 +14,9 @@
     <string name="btn_enable">تفعيل خدمة التحكم</string>
     <string name="btn_capture">تفعيل التقاط الشاشة (الرؤية)</string>
     <string name="btn_check">إعادة فحص الحالة</string>
+    <string name="btn_check_update">تحقق من التحديثات</string>
+
+    <string name="version_label">الإصدار الحالي: %1$s (%2$d)</string>
 
     <string name="logs_label">سجل العمليات الأخيرة:</string>
     <string name="no_logs">لا يوجد سجل بعد</string>
@@ -21,4 +24,26 @@
     <string name="how_to">طريقة الاستخدام:\n1) فعّل خدمة التحكم من الزر أعلاه\n2) (اختياري) فعّل التقاط الشاشة للرؤية عند فشل الشجرة\n3) ثبّت وكيل بايثون في Termux وشغّله\n4) مثال: python eiko.py «افتح إنستغرام»\n5) الصوت: python eiko.py --listen — ناديه: «يا إيكو…»</string>
 
     <string name="accessibility_description">خدمة تقرأ شاشة الهاتف وتنفذ النقر والكتابة والفتح بناءً على أوامر وكيل ذكي محلي في Termux. لا ترسل أي بيانات للخارج؛ الاتصال فقط عبر localhost داخل الهاتف</string>
+
+    <!-- التحديثات -->
+    <string name="update_notif_title">يتوفر تحديث لإيكو</string>
+    <string name="update_notif_text">الإصدار %1$s جاهز للتحميل</string>
+    <string name="update_notif_action">اضغط على الإشعار لبدء التحميل والتثبيت</string>
+    <string name="update_screen_title">تحديث جديد متاح</string>
+    <string name="update_screen_version">الإصدار %1$s (رقم %2$d)</string>
+    <string name="update_notes_title">ما الجديد:</string>
+    <string name="update_no_notes">لا توجد ملاحظات لهذا الإصدار.</string>
+    <string name="update_btn_download">تحميل وتثبيت الآن</string>
+    <string name="update_btn_later">لاحقاً</string>
+    <string name="update_checking">جارٍ فحص التحديثات…</string>
+    <string name="update_none">أنت تستخدم أحدث إصدار</string>
+    <string name="update_failed">تعذّر الاتصال بخادم التحديثات</string>
+
+    <string name="download_title">تحميل إيكو %1$s</string>
+    <string name="download_desc">جارٍ تحميل التحديث…</string>
+    <string name="download_progress">جارٍ التحميل… %1$d%%</string>
+    <string name="download_done">التحميل اكتمل</string>
+    <string name="download_failed">فشل التحميل — حاول مرة أخرى</string>
+    <string name="install_permission_needed">اسمح لتطبيق إيكو بتثبيت الحزم من مصدر غير معروف</string>
+    <string name="install_failed">تعذّر فتح مثبت الحزم</string>
 </resources>

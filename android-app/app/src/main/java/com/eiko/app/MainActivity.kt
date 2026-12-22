@@ -21,14 +21,17 @@ import kotlin.concurrent.thread
  *  - زر تفعيل خدمة التحكم (إمكانية الوصول = اليد والشجرة)
  *  - زر تفعيل التقاط الشاشة (MediaProjection = العين الاحتياطية)
  *  - مؤشر الحالة يتحدث تلقائياً + سجل آخر العمليات
+ *  - فحص التحديثات: فحص صامت عند الفتح + فحص دوري كل 6 ساعات + زر يدوي
  */
 class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var statusText: TextView
     private lateinit var logText: TextView
+    private lateinit var versionText: TextView
 
     @Volatile private var checking = false
+    @Volatile private var updateChecking = false
 
     private val refreshLoop: Runnable = object : Runnable {
         override fun run() {
@@ -43,6 +46,7 @@ class MainActivity : Activity() {
 
         statusText = findViewById(R.id.statusText)
         logText = findViewById(R.id.logText)
+        versionText = findViewById(R.id.versionText)
 
         findViewById<Button>(R.id.btnEnable).setOnClickListener {
             // يفتح قائمة خدمات إمكانية الوصول في الهاتف لتفعيل «إيكو»
@@ -55,12 +59,50 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btnCheck).setOnClickListener { refresh() }
 
+        findViewById<Button>(R.id.btnUpdate).setOnClickListener { checkForUpdates(true) }
+
+        // رقم النسخة المعروضة على الشاشة
+        versionText.text = getString(R.string.version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+
         // إذن الإشعارات (أندرويد 13+) حتى تظهر إشعارات خدمة التقاط الشاشة
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
+        // فحص دوري للتحديثات (كل 6 ساعات) + فحص صامت الآن
+        UpdateScheduler.schedule(this)
+        checkForUpdates(false)
+
         refresh()
+    }
+
+    /**
+     * فحص التحديثات.
+     * @param manual true = ضغط المستخدم على الزر (نعرض رسالة النتيجة)
+     */
+    private fun checkForUpdates(manual: Boolean) {
+        if (updateChecking) return
+        updateChecking = true
+        if (manual) Toast.makeText(this, R.string.update_checking, Toast.LENGTH_SHORT).show()
+
+        UpdateChecker.check { result ->
+            handler.post {
+                result.onSuccess { info ->
+                    updateChecking = false
+                    if (info == null) {
+                        if (manual) Toast.makeText(this, R.string.update_none, Toast.LENGTH_SHORT).show()
+                    } else {
+                        // إشعار «يتوفر تحديث» + فتح الشاشة فوراً إذا الفحص يدوي
+                        UpdateNotifier.show(this, info)
+                        if (manual) startActivity(UpdateActivity.intent(this, info))
+                    }
+                }
+                result.onFailure {
+                    updateChecking = false
+                    if (manual) Toast.makeText(this, R.string.update_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     /**
