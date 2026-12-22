@@ -22,11 +22,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: تجهيز Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: قبول تراخيص SDK
-        run: yes | sdkmanager --licenses > /dev/null || true
+      - name: تجهيز حزم Android SDK
+        run: |
+          set -e
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          if ! sdkmanager --list_installed 2>/dev/null | grep -q 'platforms;android-34'; then
+            sdkmanager "platforms;android-34"
+          fi
+          if ! sdkmanager --list_installed 2>/dev/null | grep -q 'build-tools;34.0.0'; then
+            sdkmanager "build-tools;34.0.0"
+          fi
+          sdkmanager --list_installed 2>/dev/null | grep -E 'platforms;android-34|build-tools;34' || true
 
       - name: حساب رقم الإصدار التالي
         id: ver
@@ -67,7 +73,7 @@ jobs:
                 '{versionCode:$code, versionName:$name, notes:$notes, apkUrl:$apk, apkSize:$size, publishedAt:(now|todateiso8601)}' > version.json
           cat version.json
 
-          # 1) الإصدار مع ملف APK (صفحة إصدارات تن humans)
+          # 1) الإصدار مع ملف APK (صفحة إصدارات يراها الناس)
           if gh release view "v$CODE" --repo "$REPO" > /dev/null 2>&1; then
             gh release upload "v$CODE" "$APK" version.json --repo "$REPO" --clobber
             gh release edit "v$CODE" --repo "$REPO" --notes "$NOTES"
