@@ -21,7 +21,6 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * شاشة التحديث: تعرض تفاصيل الإصدار الجديد وتحمّله ثم تفتح مثبت الحزم.
@@ -231,7 +230,7 @@ class UpdateActivity : Activity() {
         }
 
         val actual = sha256OfFile(file)
-        if (!actual.equals(expected.removePrefix("sha256:").trim(), ignoreCase = true)) {
+        if (!UpdateVerify.isMatch(expected, actual)) {
             DeviceControlService.log(
                 "رفض التثبيت: بصمة غير مطابقة (متوقع=${expected.take(16)}… فعلي=${actual.take(16)}…)"
             )
@@ -248,19 +247,8 @@ class UpdateActivity : Activity() {
         promptInstall()
     }
 
-    /** حساب بصمة SHA-256 لملف (قراءة متدفق — تعمل مع ملفات كبيرة) */
-    private fun sha256OfFile(file: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { ins ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = ins.read(buf)
-                if (n < 0) break
-                md.update(buf, 0, n)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
+    /** حساب بصمة SHA-256 لملف — المنطق النقي في UpdateVerify (قابل لاختبار الوحدات) */
+    private fun sha256OfFile(file: File): String = UpdateVerify.sha256(file)
 
     private fun onDownloadFailed() {
         progressText.text = getString(R.string.download_failed)

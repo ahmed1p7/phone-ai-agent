@@ -2,7 +2,7 @@ name: بناء ونشر تحديث إيكو
 
 on:
   push:
-    branches: ['Yuna']   # الفرع الافتراضي فقط — حتى ينشر تعديل واحد إصداراً واحداً
+    branches: ['main']   # الفرع الافتراضي فقط — حتى ينشر تعديل واحد إصداراً واحداً
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,13 @@ jobs:
           ls "$ANDROID_HOME/platforms" 2>/dev/null || true
           ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
 
+      - name: اختبارات الوحدة (بوابة الرمز + بصمة SHA-256)
+        run: |
+          set -e
+          cd android-app
+          ./gradlew :app:testReleaseUnitTest --stacktrace
+          echo "نجحت اختبارات الوحدة: بوابة الرمز (401/200) + بصمة SHA-256"
+
       - name: حساب رقم الإصدار التالي
         id: ver
         run: |
@@ -56,7 +63,7 @@ jobs:
 
       # الوحدة 0 — مفتاح التوقيع من أسرار GitHub فقط (لا يوجد مفتاح في المستودع):
       # EIKO_KEYSTORE_BASE64 = ملف .jks مرمّزاً base64 — يُفك هنا إلى مكانه المؤقت.
-      # غيابه = بناء غير موقّع (فحص ترجمة فقط) — ولا يُنشر أي إصدار.
+      # غيابه = يفشل الإصدار بصوت عال في بوابة التوقيع أدناه — لا إصدار غير موقّع أبداً.
       - name: تجهيز مفتاح التوقيع من الأسرار
         id: ks
         env:
@@ -83,6 +90,31 @@ jobs:
           cd android-app
           ./gradlew assembleRelease -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }}
           ls -la app/build/outputs/apk/release/
+
+      - name: بوابة التوقيع — يفشل الإصدار بصوت عال إن كان APK غير موقّع
+        run: |
+          set -euo pipefail
+          APK="android-app/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::لم يُبن ملف APK — راجع خطوة البناء أعلاه"
+            exit 1
+          fi
+          if [ "${{ steps.ks.outputs.signed }}" != "true" ]; then
+            echo "::error::APK غير موقّع — لا يُنشر إصدار غير موقّع أبداً"
+            echo "::error::أضف هذه الأسرار يدوياً (Settings ← Secrets and variables ← Actions ← New repository secret):"
+            echo "::error::  1) EIKO_KEYSTORE_BASE64  = محتوى ملف eiko-release.jks مرمّزاً: base64 -w0 eiko-release.jks"
+            echo "::error::  2) EIKO_KEYSTORE_PASSWORD = كلمة مرور مخزن المفاتيح"
+            echo "::error::  3) EIKO_KEY_ALIAS        = اسم مفتاح التوقيع"
+            echo "::error::  4) EIKO_KEY_PASSWORD      = كلمة مرور المفتاح"
+            exit 1
+          fi
+          APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | head -1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner غير موجود في build-tools — لا نستطيع إثبات صحة التوقيع، فنفشل الإصدار احتياطاً"
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs "$APK"
+          echo "APK موقّع — التوقيع صالح وسيُنشر"
 
       - name: نشر الإصدار على قناة التحديث
         if: steps.ks.outputs.signed == 'true'

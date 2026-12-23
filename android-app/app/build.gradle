@@ -81,4 +81,7 @@ dependencies {
 
     // FileProvider (لمشاركة ملف التحديث مع مثبت الحزم) + تسجيل المستقبِلات
     implementation 'androidx.core:core-ktx:1.13.1'
+
+    // اختبارات الوحدة (JVM): بوابة الرمز 401/200 + بصمة SHA-256 (الوحدة 0)
+    testImplementation 'junit:junit:4.13.2'
 }

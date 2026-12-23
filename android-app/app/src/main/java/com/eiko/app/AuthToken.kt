@@ -1,7 +1,6 @@
 package com.eiko.app
 
 import android.content.Context
-import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
@@ -39,13 +38,9 @@ object AuthToken {
         return joinHex(bytes)
     }
 
-    /** مقارنة بزمن ثابت لتفادي هجمات قياس الزمن — لا مقارنة == مباشرة على الأسرار */
-    fun matches(context: Context, provided: String?): Boolean {
-        if (provided.isNullOrBlank()) return false
-        val expected = get(context).toByteArray(Charsets.UTF_8)
-        val given = provided.toByteArray(Charsets.UTF_8)
-        return MessageDigest.isEqual(expected, given)
-    }
+    /** مقارنة بزمن ثابت (منطق نقي في TokenGate — قابل لاختبار الوحدات) */
+    fun matches(context: Context, provided: String?): Boolean =
+        TokenGate.matches(get(context), provided)
 
     private fun joinHex(bytes: ByteArray): String {
         val sb = StringBuilder(bytes.size * 2)
