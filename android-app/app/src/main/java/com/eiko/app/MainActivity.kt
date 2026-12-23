@@ -139,13 +139,20 @@ class MainActivity : Activity() {
     @Deprecated("الواجهة القديمة تكفي لأن النشاط مبني على Activity لا AppCompatActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_CAPTURE) {
-            if (resultCode == RESULT_OK && data != null) {
-                ScreenCaptureService.requestStart(this, resultCode, data)
-                Toast.makeText(this, "بدأت خدمة التقاط الشاشة — جارية التهيئة", Toast.LENGTH_SHORT).show()
-                DeviceControlService.log("وافق المستخدم على إذن التقاط الشاشة")
-            } else {
-                Toast.makeText(this, "بدون إذن الالتقاط سيبقى إيكو على شجرة العناصر فقط", Toast.LENGTH_SHORT).show()
+        when (requestCode) {
+            REQUEST_CAPTURE -> {
+                if (resultCode == RESULT_OK && data != null) {
+                    ScreenCaptureService.requestStart(this, resultCode, data)
+                    Toast.makeText(this, "بدأت خدمة التقاط الشاشة — جارية التهيئة", Toast.LENGTH_SHORT).show()
+                    DeviceControlService.log("وافق المستخدم على إذن التقاط الشاشة")
+                } else {
+                    Toast.makeText(this, "بدون إذن الالتقاط سيبقى إيكو على شجرة العناصر فقط", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_WAKE_MODEL -> {
+                if (resultCode == RESULT_OK && data != null && data.data != null) {
+                    Thread { unzipWakeModel(data.data!!) }.start()
+                }
             }
         }
     }
@@ -268,14 +275,6 @@ class MainActivity : Activity() {
         }
         @Suppress("DEPRECATION")
         startActivityForResult(Intent.createChooser(intent, getString(R.string.btn_wake_model)), REQ_WAKE_MODEL)
-    }
-
-    @Deprecated("الواجهة القديمة تكفي — النشاط مبني على Activity")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_WAKE_MODEL && resultCode == RESULT_OK && data != null && data.data != null) {
-            Thread { unzipWakeModel(data.data!!) }.start()
-        }
     }
 
     /** فك ضغط نموذج كلمة التنبيه (حماية من zip-slip — مسارات نسبية فقط) */
