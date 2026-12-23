@@ -3,14 +3,21 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-// مفتاح توقيع الإصدار — نفس المفتاح لكل الإصدارات (حتى يكتمل التحديث فوق النسخة المثبتة)
+// مفتاح توقيع الإصدار — نفس المفتاح لكل الإصدارات (حتى يكتمل التحديث فوق النسخة المثبتة).
+// المصدر الأول: متغيرات البيئة (يستخدمها CI من أسرار GitHub — الوحدة 0).
+// المصدر الثاني: ملف keystore/keystore.properties المحلي (غير مرفوع — في .gitignore).
+// لا توجد كلمة مرور افتراضية إطلاقاً: غياب المفتاح = بناء غير موقّع (وCI لا ينشره).
 def ksPropsFile = rootProject.file('keystore/keystore.properties')
 def ksProps = new Properties()
 if (ksPropsFile.exists()) {
     ksPropsFile.withInputStream { ksProps.load(it) }
 }
-def ksPath = ksProps['storeFile'] ?: 'keystore/eiko-release.jks'
-def ksExists = rootProject.file(ksPath).exists()
+def ksStoreFile = System.getenv('EIKO_KEYSTORE_FILE') ?: ksProps['storeFile'] ?: 'keystore/eiko-release.jks'
+def ksStorePassword = System.getenv('EIKO_KEYSTORE_PASSWORD') ?: ksProps['storePassword']
+def ksKeyAlias = System.getenv('EIKO_KEY_ALIAS') ?: ksProps['keyAlias']
+def ksKeyPassword = System.getenv('EIKO_KEY_PASSWORD') ?: ksProps['keyPassword']
+def ksExists = ksStorePassword != null && ksKeyAlias != null && ksKeyPassword != null &&
+        rootProject.file(ksStoreFile).exists()
 
 // رقم واسم الإصدار من version.properties (يمكن تجاوزهما: -PversionCode=4 -PversionName=2.2)
 def versionPropsFile = rootProject.file('version.properties')
@@ -36,10 +43,10 @@ android {
     signingConfigs {
         release {
             if (ksExists) {
-                storeFile rootProject.file(ksPath)
-                storePassword ksProps['storePassword'] ?: 'eiko-release'
-                keyAlias ksProps['keyAlias'] ?: 'eiko'
-                keyPassword ksProps['keyPassword'] ?: 'eiko-release'
+                storeFile rootProject.file(ksStoreFile)
+                storePassword ksStorePassword
+                keyAlias ksKeyAlias
+                keyPassword ksKeyPassword
             }
         }
     }

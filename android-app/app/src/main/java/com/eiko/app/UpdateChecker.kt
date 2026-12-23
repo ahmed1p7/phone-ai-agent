@@ -79,7 +79,7 @@ object UpdateChecker {
         return null
     }
 
-    /** البيان العام: {versionCode, versionName, notes, apkUrl, apkSize} */
+    /** البيان العام: {versionCode, versionName, notes, apkUrl, apkSize, sha256} */
     private fun fromManifest(m: JSONObject): UpdateInfo? {
         val code = m.optInt("versionCode", 0)
         val url = m.optString("apkUrl", "")
@@ -90,7 +90,8 @@ object UpdateChecker {
             notes = m.optString("notes", "").trim(),
             apkUrl = url,
             apkSize = m.optLong("apkSize", 0L),
-            releaseUrl = m.optString("releaseUrl", "")
+            releaseUrl = m.optString("releaseUrl", ""),
+            sha256 = m.optString("sha256", "").trim()
         )
     }
 
@@ -104,9 +105,11 @@ object UpdateChecker {
         var versionName = tag.removePrefix("v").trim()
 
         // البيان داخل الإصدار أدق من التاج
+        var sha256 = ""
         manifestAsset(release)?.let { m ->
             if (m.optInt("versionCode", 0) > 0) versionCode = m.optInt("versionCode", versionCode)
             if (m.optString("versionName", "").isNotEmpty()) versionName = m.optString("versionName", versionName)
+            sha256 = m.optString("sha256", "").trim()
         }
 
         var apkUrl = ""
@@ -118,6 +121,11 @@ object UpdateChecker {
                 if (a.optString("name", "").endsWith(".apk", ignoreCase = true)) {
                     apkUrl = a.optString("browser_download_url", "")
                     apkSize = a.optLong("size", 0L)
+                    // GitHub يوفر بصمة الملف نفسه في حقل digest: "sha256:..."
+                    if (sha256.isEmpty()) {
+                        sha256 = a.optString("digest", "")
+                            .removePrefix("sha256:").trim()
+                    }
                 }
             }
         }
@@ -137,7 +145,8 @@ object UpdateChecker {
             notes = release.optString("body", "").trim(),
             apkUrl = apkUrl,
             apkSize = apkSize,
-            releaseUrl = release.optString("html_url", "")
+            releaseUrl = release.optString("html_url", ""),
+            sha256 = sha256
         )
     }
 

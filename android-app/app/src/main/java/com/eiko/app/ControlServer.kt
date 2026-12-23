@@ -18,12 +18,20 @@ import java.util.HashMap
  *   GET  /logs            → آخر سجلات العمليات
  *   POST /action          → تنفيذ إجراء، الجسم: {"action":"tap","args":{"x":1,"y":2}}
  * مقيد بـ 127.0.0.1 فقط — لا يستقبل اتصالات خارجية، ولا يطلب الإنترنت إطلاقاً.
+ *
+ * الوحدة 0 — المصادقة: كل مسار (بلا أي استثناء) يتطلب ترويسة X-Eiko-Token
+ * مطابقة لرمز الإقران المعروض في شاشة التطبيق. غيابها أو خطؤها → 401.
  */
 class ControlServer(private val service: DeviceControlService) :
     NanoHTTPD("127.0.0.1", DeviceControlService.PORT) {
 
     override fun serve(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         return try {
+            // بوابة المصادقة — قبل أي توجيه لأي مسار
+            if (!authorized(session)) {
+                DeviceControlService.log("رفض طلب بلا رمز إقران صحيح (${session.method} ${session.uri})")
+                return status(401, "غير مصرح — أضف ترويسة X-Eiko-Token برمز الإقران المعروض في شاشة تطبيق إيكو")
+            }
             val uri = session.uri.trim().trimEnd('/').ifEmpty { "/" }
             when (session.method) {
                 NanoHTTPD.Method.GET -> when (uri) {
@@ -52,6 +60,23 @@ class ControlServer(private val service: DeviceControlService) :
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * بوابة المصادقة (الوحدة 0): ترويسة X-Eiko-Token موجودة ومطابقة لرمز الإقران.
+     * البحث عن الترويسة غير حساس لحالة الأحرف — برامج العملاء المختلفة ترسلها
+     * بأشكال مختلفة (X-Eiko-Token / x-eiko-token).
+     * المقارنة بزمن ثابت (MessageDigest.isEqual) لا بمقارنة سلسلة مباشرة.
+     */
+    private fun authorized(session: NanoHTTPD.IHTTPSession): Boolean {
+        val provided = try {
+            session.headers.entries
+                .firstOrNull { it.key.equals(AuthToken.HEADER, ignoreCase = true) }
+                ?.value
+        } catch (_: Exception) {
+            null
+        }
+        return AuthToken.matches(service, provided)
     }
 
     /**

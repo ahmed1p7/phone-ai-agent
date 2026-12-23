@@ -10,6 +10,7 @@
 """
 import json
 import os
+import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
@@ -30,8 +31,23 @@ DEFAULTS = {
     # تظهر في GET /apps ثم راجعها كلما ثبّتت تطبيقاً مالياً جديداً.
     "protected_apps": [],
     # أي من هذه الكلمات في نص الأمر أو في نص يوشك الوكيل لكتابته → طلب تأكيد.
-    "confirm_words": ["حذف", "تحويل", "شراء", "دفع", "شحن", "إرسال", "ارسال",
-                       "كلمة المرور", "الرقم السري"],
+    # (الوحدة 0 — قائمة موسعة عربية + إنجليزية: الصوت قد يسمع الأمر من التلفاز
+    # أو شخص آخر، لذا كل فعل حساس يطلب تأكيداً صوتياً/نصياً قبل التنفيذ).
+    "confirm_words": [
+        # عربية — حذف
+        "حذف", "احذف", "امسح", "إلغاء",
+        # عربية — إرسال ورسائل
+        "إرسال", "ارسال", "ارسل", "ابعث", "ابعت", "رسالة",
+        # عربية — اتصال
+        "اتصل", "اتصال", "كلم", "مكالمة", "اتصالي ب", "اتصلي ب",
+        # عربية — مال وتحويل وشراء
+        "تحويل", "حول", "دفع", "ادفع", "شراء", "شحن", "رصيد",
+        # عربية — كلمات المرور
+        "كلمة المرور", "الرقم السري",
+        # إنجليزية — نفس الأفعال (الأوامر المختلطة عربي/إنجليزي)
+        "send", "text", "message", "call", "dial",
+        "pay", "buy", "purchase", "transfer", "delete", "remove",
+    ],
     # أي من هذه الكلمات في نص الأمر → رفض فوري.
     "blocked_words": ["فرمت", "فورمات", "فرمته"],
     # أقصى عدد خطوات لأي طبقة نموذج في المهمة الواحدة (حماية من الدوران اللانهائي).
@@ -68,8 +84,19 @@ def load_config():
 CONFIG = load_config()
 
 
+# إزالة التشكيل قبل المطابقة حتى يُكتشف «إِرْسَال» المُشَكّل مثل «إرسال"
+_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u06D6-\u06ED]")
+
+
+def strip_diacritics(text):
+    """إزالة علامات التشكيل العربية من النص (للمطابقة فقط)"""
+    return _DIACRITICS.sub("", text or "")
+
+
 def _contains(haystack, needle):
-    return needle.lower() in (haystack or "").lower()
+    h = strip_diacritics(haystack or "").lower()
+    n = strip_diacritics(needle or "").lower()
+    return n in h
 
 
 def check_command(task):
@@ -145,4 +172,4 @@ def confirm(question):
         answer = input("تأكيد مطلوب — {}. للموافقة اكتب (نعم) ثم Enter: ".format(question)).strip()
     except EOFError:
         return False
-    return answer in ("نعم", "ن", "ايوه", "ايه", "y", "yes")
+    return answer in ("نعم", "ن", "ايوه", "ايه", "y", "yes", "أوكي", "اوكي")

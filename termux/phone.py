@@ -3,6 +3,11 @@
 جسر الاتصال بين وكيل إيكو في Termux وتطبيق أندرويد (اليد والعين).
 كل الاتصال محلي عبر HTTP على 127.0.0.1:8080 — لا يخرج من الهاتف إطلاقاً.
 
+الوحدة 0 — المصادقة: كل طلب يحمل ترويسة X-Eiko-Token برمز الإقران
+المحفوظ في ~/eiko/secrets.json (خارج git). بدونه يرفض الخادم الطلب (401).
+الرمز يُنسخ من شاشة تطبيق إيكو ثم يُخزن بـ:
+  python eiko.py --pair-token <الرمز>
+
 شجرة العناصر هي المصدر الأساسي للمعلومات (قاعدة السرعة رقم 1):
 - screen()         → ui_tree + active_package + activity + size (بلا صورة)
 - screenshot()     → لقطة JPEG base64 محجوبة الحساس — فقط عند فشل الشجرة أو
@@ -14,14 +19,55 @@ import time
 import urllib.request
 import urllib.error
 
+import secrets_store
+
 BASE = "http://127.0.0.1:8080"
 TIMEOUT_GET = 30     # ثانية
 TIMEOUT_POST = 60    # ثانية (لقطة الشاشة قد تحتاج وقتاً أطول قليلاً)
+TOKEN_HEADER = "X-Eiko-Token"
+
+
+def auth_headers(extra=None):
+    """
+    ترويسات الطلب: ترويسة الرمز دائماً إن وُجد الرمز (تُقرأ من secrets.json).
+    """
+    headers = dict(extra or {})
+    token = secrets_store.get_control_token()
+    if token:
+        headers[TOKEN_HEADER] = str(token)
+    return headers
+
+
+def _auth_error():
+    """الرسالة القياسية عند رفض الخادم للطلب (401) — بلا كشف الرمز"""
+    return {
+        "ok": False,
+        "auth_required": True,
+        "error": "التطبيق يطلب رمز الإقران (401) — انسخ الرمز من شاشة تطبيق إيكو "
+                 "ثم نفّذ: python eiko.py --pair-token <الرمز>",
+    }
+
+
+def _http_error(e):
+    """تحويل خطأ HTTP إلى قاموس خطأ موحد (الـ 401 له معالجة خاصة)"""
+    if e.code == 401:
+        return _auth_error()
+    return {"ok": False, "error": "خطأ HTTP من الخادم: {}".format(e.code)}
+
+
+def _conn_error(e):
+    return {"ok": False, "error": "لا يوجد اتصال بالتطبيق: {}".format(e.reason)}
 
 
 def _get(path, timeout=TIMEOUT_GET):
-    with urllib.request.urlopen(BASE + path, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    req = urllib.request.Request(BASE + path, headers=auth_headers())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return _http_error(e)
+    except urllib.error.URLError as e:
+        return _conn_error(e)
 
 
 def _post(path, payload, timeout=TIMEOUT_POST):
@@ -29,11 +75,16 @@ def _post(path, payload, timeout=TIMEOUT_POST):
     req = urllib.request.Request(
         BASE + path,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=auth_headers({"Content-Type": "application/json"}),
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return _http_error(e)
+    except urllib.error.URLError as e:
+        return _conn_error(e)
 
 
 def ping():
@@ -100,11 +151,21 @@ def do(action, args=None, timeout=TIMEOUT_POST):
 
 
 def wait_app(timeout_seconds=8):
-    """انتظار جاهزية التطبيق والخادم (يُستخدم عند بدء الوكيل)"""
+    """
+    انتظار جاهزية التطبيق والخادم (يُستخدم عند بدء الوكيل).
+    إن كان الخادم يعمل لكنه يرفض الطلب لغياب رمز الإقران (401)
+    نطبع خطوات الإقران بدلاً من رسالة «غير متصل» المضللة.
+    """
     for _ in range(int(timeout_seconds)):
         try:
-            if ping().get("ok"):
+            res = ping()
+            if res.get("ok"):
                 return True
+            if res.get("auth_required"):
+                print("التطبيق يعمل لكنه يطلب رمز الإقران (مرة واحدة فقط):")
+                print("  1) افتح تطبيق «إيكو» — ستجد «رمز الإقران» في الشاشة الرئيسية.")
+                print("  2) انسخه ثم نفّذ في Termux: python eiko.py --pair-token <الرمز>")
+                return False
         except Exception:
             pass
         time.sleep(1)

@@ -54,13 +54,38 @@ jobs:
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "الإصدار $NAME — الرمز $CODE"
 
-      - name: بناء APK موقّع
+      # الوحدة 0 — مفتاح التوقيع من أسرار GitHub فقط (لا يوجد مفتاح في المستودع):
+      # EIKO_KEYSTORE_BASE64 = ملف .jks مرمّزاً base64 — يُفك هنا إلى مكانه المؤقت.
+      # غيابه = بناء غير موقّع (فحص ترجمة فقط) — ولا يُنشر أي إصدار.
+      - name: تجهيز مفتاح التوقيع من الأسرار
+        id: ks
+        env:
+          KEYSTORE_B64: ${{ secrets.EIKO_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p android-app/keystore
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > android-app/keystore/eiko-release.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "مفتاح التوقيع جاهز من أسرار GitHub (لن يُخزَّن ولا يُلزم أبداً)"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "لا يوجد EIKO_KEYSTORE_BASE64 في الأسرار — سيبنى إصدار غير موقّع (فحص ترجمة فقط، بلا نشر)"
+          fi
+
+      - name: بناء APK
+        env:
+          EIKO_KEYSTORE_FILE: ${{ github.workspace }}/android-app/keystore/eiko-release.jks
+          EIKO_KEYSTORE_PASSWORD: ${{ secrets.EIKO_KEYSTORE_PASSWORD }}
+          EIKO_KEY_ALIAS: ${{ secrets.EIKO_KEY_ALIAS }}
+          EIKO_KEY_PASSWORD: ${{ secrets.EIKO_KEY_PASSWORD }}
         run: |
           cd android-app
           ./gradlew assembleRelease -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }}
           ls -la app/build/outputs/apk/release/
 
       - name: نشر الإصدار على قناة التحديث
+        if: steps.ks.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
@@ -76,10 +101,14 @@ jobs:
           SIZE=$(stat -c%s "eiko-$NAME.apk")
           APK_URL="https://github.com/$REPO/releases/download/v$CODE/eiko-$NAME.apk"
 
+          # الوحدة 0 — بصمة الملف: يتحقق منها المثبت قبل التثبيت (sha256 في version.json)
+          SHA=$(sha256sum "eiko-$NAME.apk" | awk '{print $1}')
+          echo "بصمة APK $NAME: $SHA"
+
           # البيان العام version.json — التطبيق يقرأه من raw.githubusercontent
           jq -n --argjson code "$CODE" --arg name "$NAME" --arg notes "$NOTES" \
-                --arg apk "$APK_URL" --argjson size "$SIZE" \
-                '{versionCode:$code, versionName:$name, notes:$notes, apkUrl:$apk, apkSize:$size, publishedAt:(now|todateiso8601)}' > version.json
+                --arg apk "$APK_URL" --argjson size "$SIZE" --arg sha "$SHA" \
+                '{versionCode:$code, versionName:$name, notes:$notes, apkUrl:$apk, apkSize:$size, sha256:$sha, publishedAt:(now|todateiso8601)}' > version.json
           cat version.json
 
           # 1) الإصدار مع ملف APK (صفحة إصدارات يراها الناس)

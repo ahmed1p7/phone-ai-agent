@@ -1,6 +1,9 @@
 package com.eiko.app
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -22,6 +25,7 @@ import kotlin.concurrent.thread
  *  - زر تفعيل التقاط الشاشة (MediaProjection = العين الاحتياطية)
  *  - مؤشر الحالة يتحدث تلقائياً + سجل آخر العمليات
  *  - فحص التحديثات: فحص صامت عند الفتح + فحص دوري كل 6 ساعات + زر يدوي
+ *  - الوحدة 0: عرض «رمز الإقران» لنسخه إلى Termux (python eiko.py --pair-token)
  */
 class MainActivity : Activity() {
 
@@ -29,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var logText: TextView
     private lateinit var versionText: TextView
+    private lateinit var tokenText: TextView
 
     @Volatile private var checking = false
     @Volatile private var updateChecking = false
@@ -47,6 +52,17 @@ class MainActivity : Activity() {
         statusText = findViewById(R.id.statusText)
         logText = findViewById(R.id.logText)
         versionText = findViewById(R.id.versionText)
+        tokenText = findViewById(R.id.tokenText)
+
+        // الوحدة 0: عرض رمز الإقران (يولَّد مرة واحدة عند أول تشغيل)
+        val token = AuthToken.get(this)
+        tokenText.text = token
+
+        findViewById<Button>(R.id.btnCopyToken).setOnClickListener {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Eiko pairing token", token))
+            Toast.makeText(this, R.string.token_copied, Toast.LENGTH_SHORT).show()
+        }
 
         findViewById<Button>(R.id.btnEnable).setOnClickListener {
             // يفتح قائمة خدمات إمكانية الوصول في الهاتف لتفعيل «إيكو»
@@ -149,10 +165,13 @@ class MainActivity : Activity() {
             var serviceOn = false
             var captureOn = false
             var app = ""
+            var authMismatch = false
             try {
                 val conn = URL("http://127.0.0.1:8080/ping").openConnection() as HttpURLConnection
                 conn.connectTimeout = 1500
                 conn.readTimeout = 1500
+                // الوحدة 0: فحص الحالة من داخل التطبيق نفسه يمر عبر بوابة الرمز أيضاً
+                conn.setRequestProperty(AuthToken.HEADER, AuthToken.get(this))
                 val code = conn.responseCode
                 if (code == 200) {
                     val body = conn.inputStream.bufferedReader().readText()
@@ -160,6 +179,8 @@ class MainActivity : Activity() {
                     serviceOn = obj.optBoolean("service", false)
                     captureOn = obj.optBoolean("screen_capture", false)
                     app = obj.optString("current_app", "")
+                } else if (code == 401) {
+                    authMismatch = true
                 }
                 conn.disconnect()
             } catch (e: Exception) {
@@ -171,6 +192,7 @@ class MainActivity : Activity() {
             val finalApp = app.ifEmpty { "غير معروف" }
             handler.post {
                 statusText.text = when {
+                    authMismatch -> getString(R.string.token_mismatch)
                     finalService -> getString(R.string.status_ok, finalApp) + " " +
                             getString(if (finalCapture) R.string.capture_on else R.string.capture_off)
                     else -> getString(R.string.status_off)

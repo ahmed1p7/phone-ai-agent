@@ -21,6 +21,7 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * شاشة التحديث: تعرض تفاصيل الإصدار الجديد وتحمّله ثم تفتح مثبت الحزم.
@@ -202,7 +203,63 @@ class UpdateActivity : Activity() {
         progressBar.progress = 100
         progressText.text = getString(R.string.download_done)
         toast(getString(R.string.download_done))
+        verifyThenInstall()
+    }
+
+    /**
+     * الوحدة 0 — التحقق من بصمة الملف قبل فتح مثبت الحزم:
+     * 1) لا بصمة في البيان → رفض التثبيت احتياطاً (لا نثبّت ملفاً غير متحقق منه).
+     * 2) بصمة موجودة ولا تطابق الملف → رفض وحذف الملف (تلاعب/انقطاع تحميل).
+     * 3) مطابقة → نكمل إلى المثبت.
+     */
+    private fun verifyThenInstall() {
+        val file = targetFile
+        val expected = info?.sha256 ?: ""
+        if (file == null || !file.exists() || file.length() == 0L) {
+            toast(getString(R.string.download_failed))
+            return
+        }
+
+        progressText.text = getString(R.string.verifying_sha)
+        if (expected.isBlank()) {
+            DeviceControlService.log("رفض التثبيت: البيان بلا بصمة SHA-256 (${file.name})")
+            file.delete()
+            progressText.text = getString(R.string.sha_missing)
+            toast(getString(R.string.sha_missing))
+            btnDownload.isEnabled = true
+            return
+        }
+
+        val actual = sha256OfFile(file)
+        if (!actual.equals(expected.removePrefix("sha256:").trim(), ignoreCase = true)) {
+            DeviceControlService.log(
+                "رفض التثبيت: بصمة غير مطابقة (متوقع=${expected.take(16)}… فعلي=${actual.take(16)}…)"
+            )
+            file.delete()
+            progressText.text = getString(R.string.sha_mismatch)
+            toast(getString(R.string.sha_mismatch))
+            btnDownload.isEnabled = true
+            btnDownload.text = getString(R.string.update_btn_download)
+            return
+        }
+
+        DeviceControlService.log("بصمة SHA-256 مطابقة — الملف سليم (${file.name})")
+        progressText.text = getString(R.string.sha_ok)
         promptInstall()
+    }
+
+    /** حساب بصمة SHA-256 لملف (قراءة متدفق — تعمل مع ملفات كبيرة) */
+    private fun sha256OfFile(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { ins ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun onDownloadFailed() {
@@ -281,7 +338,8 @@ class UpdateActivity : Activity() {
             notes = i.getStringExtra(EXTRA_NOTES) ?: "",
             apkUrl = url,
             apkSize = i.getLongExtra(EXTRA_APK_SIZE, 0L),
-            releaseUrl = i.getStringExtra(EXTRA_RELEASE_URL) ?: ""
+            releaseUrl = i.getStringExtra(EXTRA_RELEASE_URL) ?: "",
+            sha256 = i.getStringExtra(EXTRA_APK_SHA256) ?: ""
         )
     }
 
@@ -294,6 +352,7 @@ class UpdateActivity : Activity() {
         const val EXTRA_APK_URL = "apk_url"
         const val EXTRA_APK_SIZE = "apk_size"
         const val EXTRA_RELEASE_URL = "release_url"
+        const val EXTRA_APK_SHA256 = "apk_sha256"
 
         /** ينشئ Intent لشاشة التحديث يحمل بيانات الإصدار */
         fun intent(context: Context, info: UpdateInfo): Intent =
@@ -304,6 +363,7 @@ class UpdateActivity : Activity() {
                 putExtra(EXTRA_APK_URL, info.apkUrl)
                 putExtra(EXTRA_APK_SIZE, info.apkSize)
                 putExtra(EXTRA_RELEASE_URL, info.releaseUrl)
+                putExtra(EXTRA_APK_SHA256, info.sha256)
             }
     }
 }

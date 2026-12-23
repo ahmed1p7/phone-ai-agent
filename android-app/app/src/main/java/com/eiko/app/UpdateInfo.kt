@@ -2,6 +2,7 @@ package com.eiko.app
 
 /**
  * تفاصيل التحديث الجديد الموجود على القناة.
+ * sha256: بصمة ملف الـ APK (الوحدة 0) — تُقارن قبل التثبيت؛ غيابها = رفض التثبيت.
  */
 data class UpdateInfo(
     val versionName: String,
@@ -9,5 +10,6 @@ data class UpdateInfo(
     val notes: String,
     val apkUrl: String,
     val apkSize: Long,
-    val releaseUrl: String
+    val releaseUrl: String,
+    val sha256: String = ""
 )

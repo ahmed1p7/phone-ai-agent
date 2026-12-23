@@ -42,6 +42,7 @@ import pattern_detector
 import performance
 import phone
 import planner
+import secrets_store
 import security
 import voice
 import paths
@@ -518,9 +519,26 @@ def main():
     parser.add_argument("--layers", action="store_true", help="حالة الطبقات الخمس ثم خروج")
     parser.add_argument("--report", type=int, nargs="?", const=7, metavar="أيام",
                         help="تقرير الأداء (افتراضياً آخر 7 أيام)")
+    parser.add_argument("--pair-token", metavar="الرمز", dest="pair_token",
+                        help="إقران الوكيل بتطبيق إيكو: انسخ الرمز من شاشة التطبيق ثم نفّذ هذا مرة واحدة")
     args = parser.parse_args()
 
     learning.init()
+
+    # الإقران مع التطبيق (الوحدة 0): يخزن الرمز في ~/eiko/secrets.json (خارج git)
+    # ثم يتحقق فوراً أن التطبيق يقبله.
+    if args.pair_token:
+        secrets_store.set_key("control_token", args.pair_token.strip())
+        print("حُفظ رمز الإقران في: " + secrets_store.path())
+        print("(الملف خارج المستودع ومدرج في .gitignore — لا يدخل git أبداً.)")
+        res = phone.ping()
+        if res.get("ok"):
+            print("تحقق ناجح: التطبيق يقبل الرمز — الإقران مكتمل.")
+        elif res.get("auth_required"):
+            print("الرمز مخزن لكن التطبيق يرفضه — تأكد أنك نسخت الرمز الصحيح من الشاشة.")
+        else:
+            print("حُفظ الرمز لكن تطبيق إيكو غير متصل الآن — سيُستخدم تلقائياً عند التشغيل.")
+        return
 
     if args.stats:
         print(json.dumps(learning.stats(), ensure_ascii=False, indent=2))

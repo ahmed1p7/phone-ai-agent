@@ -6,13 +6,18 @@
 إذا رأيت «كل الاختبارات نجحت» فملفات إيكو سليمة على جهازك.
 """
 import json
+import http.server
 import os
 import sys
 import tempfile
+import threading
 
 # مجلد بيانات مؤقت للاختبارات حتى لا نلمس /sdcard ولا بيانات حقيقية
 TEST_DATA = tempfile.mkdtemp(prefix="eiko_test_")
 os.environ["EIKO_DATA_DIR"] = TEST_DATA
+# ملف أسرار مؤقت (الوحدة 0) — لا نلمس ~/eiko/secrets.json الحقيقي
+TEST_SECRETS = os.path.join(TEST_DATA, "secrets.json")
+os.environ["EIKO_SECRETS_FILE"] = TEST_SECRETS
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,7 +26,9 @@ import learning
 import matcher
 import pattern_detector
 import performance
+import phone
 import planner
+import secrets_store
 import security
 import voice
 import brain
@@ -254,6 +261,88 @@ ok("قاعدة المسارات + متعلم الإخفاق (3 إخفاقات �
 # ١٣) مسارات بيانات إيكو في مجلد الاختبار (لا /sdcard أثناء الاختبار)
 assert paths.DATA_DIR == TEST_DATA
 ok("مجلد البيانات قابل للتوجيه (اختبار بلا هاتف)")
+
+# ١٤) الوحدة 0 — ملف الأسرار خارج git: كتابة وقراءة رمز الإقران
+assert secrets_store.path() == TEST_SECRETS, secrets_store.path()
+secrets_store.set_key("control_token", "abc123")
+assert secrets_store.get("control_token") == "abc123"
+assert secrets_store.get("missing", "افتراض") == "افتراض"
+# كتابة سر ثانٍ لا تمحو الأول — الأسرار تعيش في ملف واحد
+secrets_store.set_key("another_key", "v2")
+assert secrets_store.get("control_token") == "abc123" and secrets_store.get("another_key") == "v2"
+with open(TEST_SECRETS, "r", encoding="utf-8") as f:
+    assert "abc123" in f.read()  # الملف قابل للقراءة نصاً (JSON)
+ok("ملف الأسرار secrets.json", secrets_store.path())
+
+# ١٥) الوحدة 0 — بوابة المصادقة: رفض 401 بلا رمز/برمز خطأ، وقبول بالرمز الصحيح
+# خادم محلي وهمي يحاكي سلوك تطبيق إيكو: كل طلب بلا ترويسة X-Eiko-Token → 401
+_EXPECTED = "tok_unit0_9f1c"
+
+class _AuthHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("X-Eiko-Token") == _EXPECTED:
+            body, code = json.dumps({"ok": True, "service": True}).encode(), 200
+        else:
+            body, code = json.dumps({"ok": False, "error": "unauthorized"}).encode(), 401
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass  # نكتم سجل الخادم الوهمي
+
+_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _AuthHandler)
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
+_old_base, phone.BASE = phone.BASE, "http://127.0.0.1:%d" % _srv.server_address[1]
+try:
+    # بلا رمز → رفض مع تعليم auth_required (يجب على الوكيل طلب الإقران)
+    secrets_store.set_key("control_token", "")
+    r1 = phone.ping()
+    assert r1.get("auth_required") is True and not r1.get("ok"), str(r1)
+    # رمز خطأ → رفض أيضاً
+    secrets_store.set_key("control_token", "wrong-token-xyz")
+    r2 = phone.ping()
+    assert r2.get("auth_required") is True, str(r2)
+    # الرمز الصحيح → قبول
+    secrets_store.set_key("control_token", _EXPECTED)
+    r3 = phone.ping()
+    assert r3.get("ok") is True, str(r3)
+    # الترويسة تُبنى فعلاً من ملف الأسرار
+    h = phone.auth_headers()
+    assert h.get("X-Eiko-Token") == _EXPECTED, str(h)
+    # طلب POST بلا جسم صحيح لا ينفذ — لكن الترويسة تُرسل في POST أيضاً
+    # (اختبار النص الكامل في الخادم الوهمي عبر /ping يكفي للبوابة)
+finally:
+    phone.BASE = _old_base
+    _srv.shutdown()
+ok("بوابة المصادقة 401/200", "رفض بلا رمز وبرمز خطأ + قبول بالرمز الصحيح")
+
+# ١٦) الوحدة 0 — قائمة التأكيد الموسعة: كل الأفعال الحساسة عربية وإنجليزية
+_required = [
+    # عربية (بكلا الشكلين المُشَكّل يغني التجريد في المطابقة)
+    "ارسال", "إرسال", "ابعث", "ابعت", "ارسل", "اتصل", "كلم",
+    "حول", "تحويل", "ادفع", "دفع", "شراء", "احذف", "حذف",
+    # إنجليزية (الأوامر المختلطة)
+    "send", "text", "message", "call", "dial",
+    "pay", "buy", "transfer", "delete", "remove",
+]
+_missing = [w for w in _required if w not in security.CONFIG["confirm_words"]]
+assert not _missing, "كلمات ناقصة من confirm_words: {}".format(_missing)
+ok("قائمة التأكيد الموسعة", "{} كلمة حساسة عربية وإنجليزية".format(len(security.CONFIG["confirm_words"])))
+
+# ١٧) الوحدة 0 — الأوامر الإنجليزية والمُشَكّلة تكتشفها الفحوصات
+for eng_cmd in ("send a message to mom", "call dad", "transfer 100 dollars", "delete the file"):
+    d, _ = security.check_command(eng_cmd)
+    assert d == "ask", eng_cmd
+d_open, _ = security.check_command("open the camera")
+assert d_open == "allow", "أمر عادي بلا كلمات حساسة يجب أن يُسمح"
+# نص مُشَكّل بالتشكيل يُكتشف رغم الحركات
+for voc_cmd in ("اِحْذَف الرسائل", "اِحْذِف", "اَدْفَع", "اِتَّصِلْ بِخالِد"):
+    dv, _ = security.check_command(voc_cmd)
+    assert dv == "ask", voc_cmd
+ok("الأوامر الإنجليزية والمُشَكّلة تطلب تأكيداً", "send/call/transfer/delete + حذف/ادفع/اتصل مُشَكّلة")
 
 print()
 print("=" * 48)

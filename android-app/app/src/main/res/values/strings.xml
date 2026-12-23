@@ -18,6 +18,13 @@
 
     <string name="version_label">الإصدار الحالي: %1$s (%2$d)</string>
 
+    <!-- الوحدة 0 — الإقران مع Termux -->
+    <string name="token_label">رمز الإقران مع Termux:</string>
+    <string name="token_hint">انسخ الرمز ثم نفّذ في Termux (مرة واحدة فقط):\npython eiko.py --pair-token &lt;الرمز&gt;\nالملف يُخزَّن خارج git في ~/eiko/secrets.json — وبدونه يرفض الخادم كل طلب (401).</string>
+    <string name="btn_copy_token">نسخ رمز الإقران</string>
+    <string name="token_copied">نُسخ الرمز — الصقه في Termux</string>
+    <string name="token_mismatch">الخادم يرفض رمز التطبيق نفسه — امسح بيانات التطبيق ثم أعد الإقران</string>
+
     <string name="logs_label">سجل العمليات الأخيرة:</string>
     <string name="no_logs">لا يوجد سجل بعد</string>
 
@@ -46,4 +53,10 @@
     <string name="download_failed">فشل التحميل — حاول مرة أخرى</string>
     <string name="install_permission_needed">اسمح لتطبيق إيكو بتثبيت الحزم من مصدر غير معروف</string>
     <string name="install_failed">تعذّر فتح مثبت الحزم</string>
+
+    <!-- الوحدة 0 — التحقق من بصمة ملف التحديث -->
+    <string name="verifying_sha">جارٍ التحقق من بصمة الملف (SHA-256)…</string>
+    <string name="sha_ok">البصمة مطابقة — الملف سليم</string>
+    <string name="sha_mismatch">فشل التحقق من بصمة الملف (SHA-256) — لن يُثبَّت الملف، حاول إعادة التحميل</string>
+    <string name="sha_missing">البيان لا يوفر بصمة SHA-256 للتحقق — رفضنا التثبيت احتياطاً (القناة الجديدة تضيفها تلقائياً)</string>
 </resources>
