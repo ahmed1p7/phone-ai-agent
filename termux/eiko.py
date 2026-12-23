@@ -28,17 +28,23 @@
   python eiko.py --asr-status         # (M1) حالة محركات التعرف الصوتي
   python eiko.py --stt-probe          # (M1) اكتشاف دعم -l في termux-speech-to-text
   python eiko.py --asr-test           # (M1) قياس محركات الصوت على أوامرك
+  python eiko.py --daemon-start       # (M2) الوكيل الدائم: قفل إيقاظ + إشعار + إعادة تشغيل
+  python eiko.py --daemon-status      # (M2) حالة الوكيل الدائم
+  python eiko.py --daemon-stop        # (M2) إيقاف الوكيل الدائم
   python train.py demo "اسم_المهمة"   # تعليم مهمة جديدة (وضع العرض)
 """
 import argparse
 import base64
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 
 import asr
 import brain
+import daemon
 import executor
 import learning
 import local_models
@@ -563,6 +569,126 @@ def run_asr_test(n=5, engine_names=None):
         print("أو مؤقتاً لهذه الجلسة: python eiko.py --listen --asr-engine {}".format(best))
 
 
+# ================= الوكيل الدائم (M2) =================
+
+def daemon_mode():
+    """
+    M2 — عملية الوكيل الدائم: يستقبل الأوامر من تطبيق إيكو عبر نقطة نهاية
+    محلية موثقة (POST /command برمز الإقران) وينفذها وينطق النتيجة.
+    المشرف eiko-daemon.sh (بدأه --daemon-start) يمسك قفل الإيقاظ والإشعار
+    المثبت مع زر الإيقاف وإعادة التشغيل التلقائية.
+    """
+    learning.init()
+    print("إيكو (M2) — الوكيل الدائم. الإيقاف: python eiko.py --daemon-stop أو زر الإشعار.")
+
+    def _on_command(text):
+        print("أمر وارد: " + text)
+        pct = daemon.battery_pct()
+        speak_ok = not daemon.voice_paused(
+            pct, threshold=int(security.CONFIG.get("voice_battery_min", 15)))
+        try:
+            result = run_task(text, confirm_fn=_voice_confirm)
+        except Exception as e:
+            print("خطأ في تنفيذ الأمر الوارد: {}".format(e))
+            return
+        summary = result.get("summary", "انتهى")
+        if speak_ok:
+            voice.speak(summary)
+        else:
+            print("(الصوت مكتوم مؤقتاً — بطارية منخفضة، والنتيجة في الإشعار)")
+        voice.notify("{}: {}".format(text, summary))
+
+    port = int(security.CONFIG.get("daemon_port", 8090))
+    daemon.run_daemon(_on_command, port=port)
+
+
+def daemon_start():
+    """M2 — بدء المشرف في الخلفية (بلا فتح نافذة Termux)"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(here, "eiko-daemon.sh")
+    if not os.path.exists(script):
+        print("سكربت المشرف غير موجود: " + script)
+        return
+    st = daemon.read_status()
+    pid = st.get("pid")
+    if pid and daemon.pid_alive(pid):
+        print("الوكيل الدائم يعمل أصلاً (PID {}) — راجع: --daemon-status".format(pid))
+        return
+    devnull = open(os.devnull, "wb")
+    subprocess.Popen(["bash", script], cwd=here, stdin=devnull,
+                    stdout=devnull, stderr=devnull, start_new_session=True)
+    print("انطلق المشرف — انتظار نبضات الوكيل (حتى 12 ثانية)...")
+    for _ in range(12):
+        time.sleep(1)
+        st = daemon.read_status()
+        pid = st.get("pid")
+        if pid and daemon.pid_alive(pid):
+            print("الوكيل الدائم يعمل (PID {}) على 127.0.0.1:{}".format(pid, st.get("port")))
+            print("الإشعار المثبت «إيكو يعمل في الخلفية» في شريط الإشعارات.")
+            print("الإيقاف: python eiko.py --daemon-stop أو زر «إيقاف إيكو» في الإشعار.")
+            return
+    print("لم تظهر نبضات — راجع السجل: ~/eiko-daemon.log")
+
+
+def daemon_stop():
+    """M2 — إيقاف الوكيل الدائم (ملف التوقف + إشارات نظيفة للمشرف والوكيل)"""
+    daemon.touch_stop()
+    sent = []
+    try:
+        with open(daemon.PID_FILE, "r", encoding="utf-8") as f:
+            spid = f.read().strip()
+        if spid and daemon.pid_alive(spid):
+            os.kill(int(spid), signal.SIGTERM)
+            sent.append("المشرف")
+    except Exception:
+        pass
+    st = daemon.read_status()
+    pid = st.get("pid")
+    if pid and daemon.pid_alive(pid):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+            sent.append("الوكيل")
+        except Exception:
+            pass
+    if sent:
+        print("أرسلت أمر الإيقاف إلى: " + " و".join(sent))
+    else:
+        print("لم يكن الوكيل يعمل — مسح ملفات الحالة فقط.")
+    for _ in range(8):
+        time.sleep(1)
+        st = daemon.read_status()
+        pid = st.get("pid")
+        if not (pid and daemon.pid_alive(pid)):
+            print("أُوقف الوكيل الدائم — قفل الإيقاظ والإشعار زالا.")
+            return
+    print("ما زال حياً — أعد المحاولة (python eiko.py --daemon-stop).")
+
+
+def daemon_status_print():
+    """M2 — تقرير حالة الوكيل الدائم"""
+    st = daemon.read_status()
+    pid = st.get("pid")
+    alive = bool(pid and daemon.pid_alive(pid))
+    print("الوكيل الدائم (M2): " + ("يعمل" if alive else "متوقف"))
+    if pid:
+        print("  PID: {} | نقطة النهاية: 127.0.0.1:{}".format(pid, st.get("port")))
+    if st.get("started_at"):
+        print("  بدأ في: " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st["started_at"])))
+    if st.get("battery_pct") is not None:
+        line = "  البطارية: {}%".format(st["battery_pct"])
+        if st.get("voice_paused"):
+            line += " (الصوت مكتوم — أقل من {}%)".format(security.CONFIG.get("voice_battery_min", 15))
+        print(line)
+    print("  اتصال تطبيق إيكو: " + ("متصل" if st.get("app_connected") else "غير متصل"))
+    print("  أوامر منفذة: {}".format(st.get("commands_done", 0)))
+    if st.get("ts"):
+        print("  آخر نبضة: " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st["ts"])))
+    if alive:
+        pct = daemon.battery_pct()
+        if pct is not None:
+            print("  البطارية الآن: {}%".format(pct))
+
+
 # ================= المحادثة النصية =================
 
 def interactive_mode(use_replay=True, verbose=False):
@@ -607,6 +733,14 @@ def main():
                         help="اكتشاف دعم -l في termux-speech-to-text وطباعة الأمر النهائي")
     parser.add_argument("--asr-test", type=int, nargs="?", const=5, metavar="عدد", dest="asr_test",
                         help="قياس محركات التعرف على أوامرك الحقيقية: دقة + زمن (M1)")
+    parser.add_argument("--daemon", action="store_true",
+                        help="(M2) تشغيل الوكيل الدائم في المقدمة (يستعمله المشرف)")
+    parser.add_argument("--daemon-start", action="store_true", dest="daemon_start",
+                        help="(M2) بدء الوكيل الدائم في الخلفية: قفل إيقاظ + إشعار مثبت + إعادة تشغيل تلقائية")
+    parser.add_argument("--daemon-stop", action="store_true", dest="daemon_stop",
+                        help="(M2) إيقاف الوكيل الدائم")
+    parser.add_argument("--daemon-status", action="store_true", dest="daemon_status",
+                        help="(M2) حالة الوكيل الدائم: نبضات، بطارية، اتصال التطبيق")
     args = parser.parse_args()
 
     learning.init()
@@ -642,6 +776,20 @@ def main():
     # M1 — قياس المحركات على أوامرك الحقيقية
     if args.asr_test is not None:
         run_asr_test(n=args.asr_test)
+        return
+
+    # M2 — إدارة الوكيل الدائم
+    if args.daemon_start:
+        daemon_start()
+        return
+    if args.daemon_stop:
+        daemon_stop()
+        return
+    if args.daemon_status:
+        daemon_status_print()
+        return
+    if args.daemon:
+        daemon_mode()
         return
 
     # الإقران مع التطبيق (الوحدة 0): يخزن الرمز في ~/eiko/secrets.json (خارج git)

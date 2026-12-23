@@ -23,5 +23,8 @@
     "whisper_model": "/sdcard/Eiko/models/ggml-base.bin",
     "cooldown_s": 1.2,
     "cooldown_max_s": 6.0
-  }
+  },
+
+  "daemon_port": 8090,
+  "voice_battery_min": 15
 }

@@ -30,3 +30,7 @@ android-app/keystore/
 *.jks
 *.keystore
 keystore.properties
+
+# M2 — ملفات تشغيل الوكيل الدائم (تُنشأ وقت التشغيل ولا تُرفع)
+termux/.eiko_stop
+termux/.daemon.pid

@@ -34,6 +34,7 @@ import voice
 import brain
 import paths
 import asr
+import daemon
 
 PASSED = 0
 
@@ -393,6 +394,65 @@ _asr_cfg = asr.asr_config()
 assert _asr_cfg["engine"] == "termux" and _asr_cfg["language"] == "ar"
 assert security.CONFIG["asr"]["engine"] == "termux"          # موجود في CONFIG الأصلية
 ok("إعدادات محركات الصوت مدموجة (M1)", "engine=termux language=ar")
+
+# ٢٣) M2 — ملف حالة الوكيل الدائم: كتابة ودمج وقراءة
+daemon.STATUS_PATH = os.path.join(TEST_DATA, "daemon_status.json")
+daemon.write_status(running=True, pid=4242)
+daemon.write_status(battery_pct=77)
+_st = daemon.read_status()
+assert _st["running"] is True and _st["pid"] == 4242 and _st["battery_pct"] == 77
+assert daemon.read_status()  # موجود (دمج لا يمحو)
+ok("ملف حالة الوكيل الدائم (M2)", "كتابة ← دمج ← قراءة")
+
+# ٢٤) M2 — قراءة البطارية وحد كتم الصوت
+assert daemon.parse_battery('{"percentage": 42}') == 42
+assert daemon.parse_battery('{"percentage": 15.0}') == 15
+assert daemon.parse_battery('{"percentage": 9}') == 9
+assert daemon.parse_battery('{"other": 1}') is None
+assert daemon.parse_battery('ليس json') is None
+assert daemon.voice_paused(14) is True
+assert daemon.voice_paused(15) is False
+assert daemon.voice_paused(None) is False and daemon.voice_paused(100) is False
+ok("البطارية وحد الكتم (M2)", "كتم تحت 15% فقط")
+
+# ٢٥) M2 — تهدئة إعادة تشغيل المشرف (بلا دوران انهيار)
+assert daemon.restart_delay(5, 0) == 10            # انهيار فوري → ضاعف
+assert daemon.restart_delay(1800, 0) == 3600        # السقف
+assert daemon.restart_delay(5000, 0) == 3600       # لا يتجاوز السقف
+assert daemon.restart_delay(5, 200) == 5            # تشغيل سليم ≥120s → إعادة ضبط
+assert daemon.restart_delay(1800, 200) == 5
+ok("تهدئة إعادة تشغيل المشرف (M2)", "5s → ساعة ثم إعادة ضبط")
+
+# ٢٦) M2 — بوابة رمز الإقران لنقطة نهاية الأوامر (401/200) + استلام الأمر
+import urllib.request
+import urllib.error
+secrets_store.set_key("control_token", "daemon_unit0_token")
+_got = []
+_dsrv = daemon.make_server(lambda t: _got.append(t), port=0)
+threading.Thread(target=_dsrv.serve_forever, daemon=True).start()
+_dbase = "http://127.0.0.1:%d" % _dsrv.server_address[1]
+
+def _post(url, data, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["X-Eiko-Token"] = token
+    req = urllib.request.Request(url, data=json.dumps(data).encode("utf-8"),
+                                 headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+assert _post(_dbase + "/command", {"text": "افتح الكاميرا"}) == 401       # بلا رمز
+assert _post(_dbase + "/command", {"text": "افتح الكاميرا"}, token="WRONG") == 401
+assert _post(_dbase + "/command", {"text": "افتح الكاميرا"},
+             token="daemon_unit0_token") == 200
+assert _got == ["افتح الكاميرا"]                                          # استُلم فوراً
+assert _post(_dbase + "/command", {"text": ""},
+             token="daemon_unit0_token") == 400                          # نص فارغ مرفوض
+_dsrv.shutdown()
+ok("بوابة الأوامر 401/200 + الاستلام (M2)", "POST /command برمز الإقران فقط")
 
 print()
 print("=" * 48)
