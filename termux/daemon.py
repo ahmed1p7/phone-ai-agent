@@ -34,6 +34,22 @@ STATUS_PATH = os.path.join(paths.DATA_DIR, "daemon_status.json")
 
 TOKEN_HEADER = "X-Eiko-Token"
 
+# إصلاح (الجزء 3): SIGTERM كان يُبتلع — المعالج لا يفعل شيئاً وبايثون (PEP 475)
+# تعيد time.sleep النوم بعد الإشارة، فكانت python eiko.py --daemon-stop
+# ترسل SIGTERM ولا يتوقف الوكيل إلا عبر ملف التوقف فقط. الآن الإشارة ترفع
+# حدثاً تفحصه الحلقة وتتوقف فوراً بنظافة.
+TERM_EVENT = threading.Event()
+
+
+def handle_sigterm(signum, frame):
+    """معالج SIGTERM — يرفع حدث التوقف للتحقق في حلقة الوكيل (دالة قابلة للاختبار)"""
+    TERM_EVENT.set()
+
+
+# إصلاح (الجزء 3): حد أقصى لحجم جسم الطلب — Content-Length بلا حد كان يسمح
+# لطلب محلي ضخم بمصّ الذاكرة (8MB تتصف استخدامنا: صوت 8 ثوان ≈ 0.5MB)
+MAX_BODY_BYTES = 8 * 1024 * 1024
+
 
 # ================= حالة الوكيل =================
 
@@ -181,6 +197,9 @@ class _CommandHandler(http.server.BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY_BYTES:
+                self._reply(400, {"ok": False, "error": "body too large — الحد {} بايت".format(MAX_BODY_BYTES)})
+                return
             body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except Exception:
             self._reply(400, {"ok": False, "error": "invalid json"})
@@ -267,18 +286,15 @@ def run_daemon(on_command, port=8090, tick=30.0, status_extra=None):
     battery_at = 0.0
     stopped = False
 
-    def _term(signum, frame):
-        pass  # يقاطع sleep فينكشف شرط التوقف
-
     try:
-        signal.signal(signal.SIGTERM, _term)
+        signal.signal(signal.SIGTERM, handle_sigterm)
     except Exception:
         pass
 
     print("الوكيل الدائم يعمل — الأوامر تُستقبل على 127.0.0.1:{} (برمز الإقران)".format(actual_port))
     try:
         while not stopped:
-            if stop_requested():
+            if stop_requested() or TERM_EVENT.is_set():
                 stopped = True
                 break
             # البطارية كل 5 دقائق

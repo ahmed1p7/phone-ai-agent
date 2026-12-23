@@ -147,10 +147,21 @@ class WakeWordService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getFloat(KEY_SILENCE_RMS, DEFAULT_SILENCE_RMS.toFloat()).toDouble()
 
-        /** بدء الخدمة (من الشاشة أو من خدمة إمكانية الوصول بعد الإقلاع) */
-        fun requestStart(context: Context) {
+        /**
+         * بدء الخدمة (من الشاشة أو من خدمة إمكانية الوصول بعد الإقلاع).
+         * بوابة الصلاحية أولاً (إصلاح انهيار أندرويد 14): startForeground بنوع
+         * microphone بلا صلاحية RECORD_AUDIO يرمي SecurityException ويطيح
+         * بالعملية — فلا نبدأ الخدمة أصلاً إن لم تُمنح الصلاحية، ونرجع السبب.
+         */
+        fun requestStart(context: Context): Boolean {
+            if (!WakeAudioPermission.granted(context)) {
+                DeviceControlService.log(
+                    "كلمة التنبيه: صلاحية الميكروفون غير ممنوحة — افتح التطبيق واضغط زر التفعيل")
+                return false
+            }
             val intent = Intent(context, WakeWordService::class.java)
             context.startForegroundService(intent)
+            return true
         }
 
         fun requestStop(context: Context) {
@@ -175,14 +186,26 @@ class WakeWordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         current = this
-        startForegroundWithNotification()
-        if (ACTION_STOP == intent?.action) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (!WakeAudioPermission.granted(this)) {
+        // إصلاح انهيار أندرويد 14: فحص الصلاحية قبل أي startForeground —
+        // startForeground بنوع microphone بلا RECORD_AUDIO يرمي SecurityException.
+        // كل مسارات البدء تفحص الصلاحية قبل استدعاء requestStart، وهذه الطبقة
+        // الثانية تحمي من حالة نادرة: سحب الإذن من الإعدادات أثناء بدء الخدمة.
+        if (ACTION_STOP != intent?.action && !WakeAudioPermission.granted(this)) {
             lastError = "صلاحية الميكروفون غير ممنوحة"
             DeviceControlService.log("كلمة التنبيه: صلاحية الميكروفون غير ممنوحة — افتح التطبيق واضغط زر التفعيل")
+            try { stopSelf() } catch (_: Exception) {}
+            return START_NOT_STICKY
+        }
+        try {
+            startForegroundWithNotification()
+        } catch (e: SecurityException) {
+            // رفض النظام بنوع microphone رغم الفحص (سباق سحب الإذن) — نتوقف بأمان
+            lastError = "رفض النظام خدمة الميكروفون: ${e.message}"
+            DeviceControlService.log("كلمة التنبيه: رفض النظام بدء الخدمة — ${e.message}")
+            try { stopSelf() } catch (_: Exception) {}
+            return START_NOT_STICKY
+        }
+        if (ACTION_STOP == intent?.action) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -191,6 +214,19 @@ class WakeWordService : Service() {
             wakeThread = Thread { wakeLoop() }.also { it.start() }
         }
         return START_STICKY
+    }
+
+    /**
+     * نوم قابل للمقاطعة بإشارة التوقف — حلقة الاستماع كانت تنام حتى 30 ثانية
+     * (بطارية منخفضة) متجاهلةً stopFlag فتتأخر إيقاف الخدمة وإغلاق الميكروفون.
+     */
+    private fun stopAwareSleep(ms: Long) {
+        var left = ms
+        while (left > 0 && !stopFlag) {
+            val slice = if (left > 250) 250 else left
+            SystemClock.sleep(slice)
+            left -= slice
+        }
     }
 
     override fun onDestroy() {
@@ -213,7 +249,7 @@ class WakeWordService : Service() {
             if (dir == null) {
                 lastError = "نموذج كلمة التنبيه غير موجود (wake-model)"
                 isRunning = false
-                SystemClock.sleep(5000)
+                stopAwareSleep(5000)
                 continue
             }
             if (model == null) {
@@ -227,11 +263,11 @@ class WakeWordService : Service() {
                         lastError = "فشل تحميل النموذج: ${e.message}"
                         DeviceControlService.log("كلمة التنبيه: $lastError")
                         isRunning = false
-                        SystemClock.sleep(10000)
+                        stopAwareSleep(10000)
                         continue
                     }
                 } else {
-                    SystemClock.sleep(2000)
+                    stopAwareSleep(2000)
                     continue
                 }
             }
@@ -245,7 +281,7 @@ class WakeWordService : Service() {
                     lastError = ""
                 } catch (e: Exception) {
                     lastError = "فشل إنشاء المتعرف: ${e.message}"
-                    SystemClock.sleep(5000)
+                    stopAwareSleep(5000)
                     continue
                 }
             }
@@ -267,21 +303,21 @@ class WakeWordService : Service() {
                 audioRecord.startRecording()
                 val buf = ByteArray(4096)
                 while (!stopFlag) {
-                    // البوابات: بطارية منخفضة أو مكالمة → توقف مؤقت
+                    // البوابات: بطارية منخفضة أو مكالمة → توقف مؤقت (نوم يقبل الإيقاف)
                     val battery = batteryPct(this)
                     if (battery != null && battery < BATTERY_MIN) {
-                        SystemClock.sleep(30000)
+                        stopAwareSleep(30000)
                         continue
                     }
                     val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
                     if (am.mode == AudioManager.MODE_IN_CALL ||
                         am.mode == AudioManager.MODE_IN_COMMUNICATION) {
-                        SystemClock.sleep(2000)
+                        stopAwareSleep(2000)
                         continue
                     }
                     val n = audioRecord.read(buf, 0, buf.size)
                     if (n <= 0) {
-                        SystemClock.sleep(100)
+                        stopAwareSleep(100)
                         continue
                     }
                     if (recognizer!!.acceptWaveForm(buf, n)) {
@@ -298,7 +334,7 @@ class WakeWordService : Service() {
                 }
             } catch (e: Exception) {
                 lastError = "خطأ في حلقة الاستماع: ${e.message}"
-                SystemClock.sleep(3000)
+                stopAwareSleep(3000)
             } finally {
                 try { audioRecord?.release() } catch (_: Exception) {}
                 isRunning = false
@@ -385,14 +421,18 @@ class WakeWordService : Service() {
         return out[0]?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    /** تسجيل الأمر: حتى 8 ثوان، توقف بعد 1.5 ثانية سكون (RMS تحت العتبة) */
+    /**
+     * تسجيل الأمر: حتى 8 ثوان، توقف بعد 1.5 ثانية سكون (RMS تحت العتبة).
+     * إصلاح دقة: زمن التسجيل يُحسب من البايتات المقروءة فعلاً (كل قراءة قد
+     * تعيد أقل من حجم المخزن) — كان يفترض 200ms لكل قراءة فيقطع الأمر مبكراً.
+     */
     private fun recordCommand(audioRecord: AudioRecord): ByteArray? {
         try {
             if (audioRecord.state != AudioRecord.STATE_INITIALIZED) return null
             audioRecord.startRecording()
             val pcm = ByteArrayOutputStream()
-            val buf = ByteArray(3200)  // 200ms في كل قراءة
-            val windowMs = 200
+            val buf = ByteArray(3200)  // 200ms كحد أقصى في كل قراءة
+            val bytesPerMs = SAMPLE_RATE / 1000 * 2   // 16kHz × قناة × PCM16
             var totalMs = 0L
             var silenceMs = 0L
             val threshold = silenceRms(this)
@@ -401,8 +441,9 @@ class WakeWordService : Service() {
                 val n = audioRecord.read(buf, 0, buf.size)
                 if (n <= 0) break
                 pcm.write(buf, 0, n)
-                totalMs += windowMs
+                totalMs += n / bytesPerMs
                 if (totalMs > MIN_COMMAND_MS) {
+                    val windowMs = n / bytesPerMs
                     if (WakeAudio.rms16(buf, n) < threshold) silenceMs += windowMs else silenceMs = 0
                     if (silenceMs >= SILENCE_STOP_MS) break
                 }

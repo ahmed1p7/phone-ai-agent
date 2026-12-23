@@ -84,8 +84,13 @@ class DeviceControlService : AccessibilityService() {
         // خدمة كلمة التنبيه إن كانت مفعّلة. نوع microphone لا يُسمح ببدئه من
         // BOOT_COMPLETED مباشرة في أندرويد 14 — هذه هي بوابة البدء البديلة،
         // وإن رفض النظام: إشعار بفتح التطبيق (ضغطة واحدة تُفعّل الخدمة).
+        // إصلاح انهيار: requestStart يفحص صلاحية الميكروفون أولاً — بدونه
+        // كان startForeground بنوع microphone يرمي SecurityException ويطيح بالعملية.
         if (WakeWordService.isEnabled(this)) {
-            try {
+            if (!WakeAudioPermission.granted(this)) {
+                log("كلمة التنبيه: صلاحية الميكروفون غير ممنوحة — افتح التطبيق واضغط زر التفعيل")
+                WakeNotifier.notifyAgentDown(this)
+            } else try {
                 WakeWordService.requestStart(this)
                 log("كلمة التنبيه: بدأت تلقائياً مع خدمة التحكم")
             } catch (e: Exception) {
@@ -437,13 +442,15 @@ class DeviceControlService : AccessibilityService() {
         var resultJson: JSONObject? = null
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(snapshot: AccessibilityService.ScreenshotResult) {
+                // إصلاح تسريب: HardwareBuffer كان يُغلق في مسار النجاح فقط —
+                // أي فشل في التحويل أو الضغط كان يتركه مفتوحاً (ذاكرة رسومية).
+                var hardware: android.hardware.HardwareBuffer? = null
                 try {
-                    val hardware = snapshot.hardwareBuffer
+                    hardware = snapshot.hardwareBuffer
                         ?: throw IllegalStateException("لا يوجد مخزن للصورة")
                     val hwBitmap = Bitmap.wrapHardwareBuffer(hardware, null)
                         ?: throw IllegalStateException("تعذر تحويل اللقطة إلى صورة")
                     val software = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                    hardware.close()
                     // حجب الحقول الحساسة قبل الخروج بالصورة (إن طُلب الحجب)
                     if (mask) maskPasswordRects(software)
                     val bos = ByteArrayOutputStream()
@@ -459,6 +466,7 @@ class DeviceControlService : AccessibilityService() {
                 } catch (e: Exception) {
                     resultJson = err("فشل معالجة اللقطة: ${e.message}")
                 } finally {
+                    try { hardware?.close() } catch (_: Exception) {}
                     latch.countDown()
                 }
             }

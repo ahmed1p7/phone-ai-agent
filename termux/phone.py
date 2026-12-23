@@ -72,6 +72,10 @@ def _get(path, timeout=TIMEOUT_GET):
         return _http_error(e)
     except urllib.error.URLError as e:
         return _conn_error(e)
+    except (TimeoutError, OSError) as e:
+        # إصلاح (الجزء 3): مهلة القراءة ترفع TimeoutError وليس URLError —
+        # كانت تستثقى فوق run_task فتقطع تنفيذ الأمر كله. الآن خطأ مفهوم.
+        return {"ok": False, "error": "انتهت مهلة الاتصال بالتطبيق: {}".format(e)}
 
 
 def _post(path, payload, timeout=TIMEOUT_POST):
@@ -89,6 +93,9 @@ def _post(path, payload, timeout=TIMEOUT_POST):
         return _http_error(e)
     except urllib.error.URLError as e:
         return _conn_error(e)
+    except (TimeoutError, OSError) as e:
+        # إصلاح (الجزء 3): نفس معالجة المهلة في _get — خطأ مفهوم لا استثناء يقطع المهمة
+        return {"ok": False, "error": "انتهت مهلة الاتصال بالتطبيق: {}".format(e)}
 
 
 def ping():

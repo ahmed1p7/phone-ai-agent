@@ -178,8 +178,9 @@ class MainActivity : Activity() {
             var captureOn = false
             var app = ""
             var authMismatch = false
+            var conn: HttpURLConnection? = null
             try {
-                val conn = URL("http://127.0.0.1:8080/ping").openConnection() as HttpURLConnection
+                conn = URL("http://127.0.0.1:8080/ping").openConnection() as HttpURLConnection
                 conn.connectTimeout = 1500
                 conn.readTimeout = 1500
                 // الوحدة 0: فحص الحالة من داخل التطبيق نفسه يمر عبر بوابة الرمز أيضاً
@@ -194,9 +195,11 @@ class MainActivity : Activity() {
                 } else if (code == 401) {
                     authMismatch = true
                 }
-                conn.disconnect()
             } catch (e: Exception) {
                 // الخادم غير متاح — سيعرض الوضع متوقف
+            } finally {
+                // إصلاح تسريب اتصال: disconnect() في كل المسارات (كان غائباً عند الخطأ)
+                conn?.disconnect()
             }
 
             val finalService = serviceOn

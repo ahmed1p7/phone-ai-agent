@@ -878,9 +878,10 @@ def daemon_start():
     if pid and daemon.pid_alive(pid):
         print("الوكيل الدائم يعمل أصلاً (PID {}) — راجع: --daemon-status".format(pid))
         return
-    devnull = open(os.devnull, "wb")
-    subprocess.Popen(["bash", script], cwd=here, stdin=devnull,
-                    stdout=devnull, stderr=devnull, start_new_session=True)
+    # إصلاح (الجزء 3): مقبض devnull لم يُغلق أبداً — تسريب ملف صغير في كل بدء
+    with open(os.devnull, "wb") as devnull:
+        subprocess.Popen(["bash", script], cwd=here, stdin=devnull,
+                        stdout=devnull, stderr=devnull, start_new_session=True)
     print("انطلق المشرف — انتظار نبضات الوكيل (حتى 12 ثانية)...")
     for _ in range(12):
         time.sleep(1)

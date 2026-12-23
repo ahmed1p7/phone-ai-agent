@@ -185,14 +185,21 @@ class ControlServer(private val service: DeviceControlService) :
             ""
         }
         return when (action) {
-            "enable" -> try {
-                WakeWordService.setEnabled(service, true)
-                WakeWordService.requestStart(service)
-                DeviceControlService.log("كلمة التنبيه: طُلب التفعيل من الوكيل")
-                json(JSONObject().put("ok", true).put("action", "enable"))
-            } catch (e: Exception) {
-                json(JSONObject().put("ok", false)
-                    .put("error", "رفض النظام بدء خدمة الميكروفون من الخلفية — افتح تطبيق إيكو واضغط زر التفعيل"))
+            "enable" -> {
+                // إصلاح انهيار أندرويد 14: بلا صلاحية الميكروفون لا نبدأ خدمة
+                // نوع microphone إطلاقاً (كانت ترمي SecurityException) — نرجع سبباً واضحاً
+                if (!WakeAudioPermission.granted(service)) {
+                    json(JSONObject().put("ok", false)
+                        .put("error", "صلاحية الميكروفون غير ممنوحة — افتح تطبيق إيكو واضغط زر التفعيل لطلب الإذن"))
+                } else try {
+                    WakeWordService.setEnabled(service, true)
+                    WakeWordService.requestStart(service)
+                    DeviceControlService.log("كلمة التنبيه: طُلب التفعيل من الوكيل")
+                    json(JSONObject().put("ok", true).put("action", "enable"))
+                } catch (e: Exception) {
+                    json(JSONObject().put("ok", false)
+                        .put("error", "رفض النظام بدء خدمة الميكروفون من الخلفية — افتح تطبيق إيكو واضغط زر التفعيل"))
+                }
             }
             "disable" -> {
                 WakeWordService.requestStop(service)

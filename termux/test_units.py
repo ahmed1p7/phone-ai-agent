@@ -8,6 +8,7 @@
 import json
 import http.server
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -792,6 +793,69 @@ _empty = performance.extended_report_lines()
 assert any("غير متاحة" in l or "متوقف" in l or "لم تُقس" in l for l in _empty)
 assert len(_empty) >= 3
 ok("تقرير الأداء الموسع (M8)", "كلمة التنبيه + الصوت + الوكيل + التطبيقات")
+
+# ٤٧) الجزء 3 — إصلاح SIGTERM المبتلع: المعالج يرفع حدثاً تفحصه حلقة الوكيل
+# (كان المعالج يمر مرور الكرام وPEP 475 يعيد النوم — فكان --daemon-stop عديم التأثير
+#  إذا لم يُنشأ ملف التوقف، والمشرف يعتمد على الإشارة)
+daemon.TERM_EVENT.clear()
+assert daemon.TERM_EVENT.is_set() is False
+daemon.handle_sigterm(signal.SIGTERM, None)          # المحاكاة: وصل SIGTERM
+assert daemon.TERM_EVENT.is_set() is True
+daemon.TERM_EVENT.clear()                             # الحلقة تمسحه عند الخروج النظيف
+# شرط توقف الحلقة يكشف الحدث أيضاً (مطابق لسطر run_daemon)
+assert (daemon.stop_requested() or daemon.TERM_EVENT.is_set()) is False
+daemon.TERM_EVENT.set()
+assert (daemon.stop_requested() or daemon.TERM_EVENT.is_set()) is True
+daemon.TERM_EVENT.clear()
+ok("إيقاف الوكيل بـ SIGTERM (الجزء 3)", "المعالج يرفع TERM_EVENT والشرط يتوقف به فوراً")
+
+# ٤٨) الجزء 3 — حد حجم جسم الطلب: Content-Length ضخم يُرفض 400 بلا قراءة ولا تعليق
+_srv3 = daemon.make_server(lambda t: None, port=0)
+threading.Thread(target=_srv3.serve_forever, daemon=True).start()
+_base3 = "http://127.0.0.1:%d" % _srv3.server_address[1]
+import socket as _socket
+_sock = _socket.create_connection(("127.0.0.1", _srv3.server_address[1]), timeout=5)
+_sock.sendall(
+    b"POST /command HTTP/1.1\r\nHost: localhost\r\n"
+    b"X-Eiko-Token: daemon_unit0_token\r\n"
+    b"Content-Type: application/json\r\n"
+    b"Content-Length: 999999999\r\n\r\n"
+)
+_first = _sock.recv(4096).decode("utf-8", "replace")
+_sock.close()
+assert "400" in _first.split("\r\n")[0], _first
+# والطلب الطبيعي ما زال مقبولاً بعد الرفض
+assert _post(_base3 + "/command", {"text": "افتح الكاميرا"},
+             token="daemon_unit0_token") == 200
+_srv3.shutdown()
+ok("حد حجم جسم الطلب (الجزء 3)", "Content-Length فوق الحد → 400 فوري، والطبيعي يعمل")
+
+# ٤٩) الجزء 3 — مهلة القراءة ترجع خطأً مفهوماً لا استثناء يقطع المهمة
+# (كان TimeoutError يفلت من _get/_post فيطيح run_task كله)
+class _SlowHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        time.sleep(1.5)
+        body = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+_slow_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _SlowHandler)
+threading.Thread(target=_slow_srv.serve_forever, daemon=True).start()
+_old_base = phone.BASE
+phone.BASE = "http://127.0.0.1:%d" % _slow_srv.server_address[1]
+try:
+    _res = phone._get("/ping", timeout=0.4)          # أقل من 1.5s → مهلة مضمونة
+    assert isinstance(_res, dict) and _res.get("ok") is False, _res
+    assert "مهلة" in str(_res.get("error", "")), _res
+    _res2 = phone._post("/action", {"action": "tap"}, timeout=0.4)
+    assert _res2.get("ok") is False
+finally:
+    phone.BASE = _old_base
+    _slow_srv.shutdown()
+ok("مهلة الاتصال خطأ مفهوم (الجزء 3)", "TimeoutError → قاموس خطأ بدل انهيار run_task")
 
 print()
 print("=" * 48)

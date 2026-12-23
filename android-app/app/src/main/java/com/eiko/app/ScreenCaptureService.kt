@@ -91,6 +91,9 @@ class ScreenCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         current = this
+        // إصلاح تسريب: إعادة منح الإذن أثناء تشغيل خدمة قائمة كانت تتراكم موارد
+        // (إسقاط/شاشة افتراضية/قارئ صور/خيط) — نحرر القديم قبل إنشاء الجديد.
+        releaseCaptureResources()
         startForegroundWithNotification()
 
         val code = intent?.getIntExtra("result_code", 0) ?: 0
@@ -142,9 +145,8 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onDestroy() {
-        isReady = false
-        current = null
+    /** تحرير كل موارد الالتقاط — يُستدعى عند إعادة البدء وعند الإيقاف (إصلاح تسريب MediaProjection) */
+    private fun releaseCaptureResources() {
         try { virtualDisplay?.release() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}
         try { imageReader?.close() } catch (_: Exception) {}
@@ -154,6 +156,12 @@ class ScreenCaptureService : Service() {
         imageReader = null
         captureThread = null
         captureHandler = null
+        isReady = false
+    }
+
+    override fun onDestroy() {
+        releaseCaptureResources()
+        current = null
         DeviceControlService.log("أُوقفت خدمة التقاط الشاشة")
         super.onDestroy()
     }
@@ -170,16 +178,16 @@ class ScreenCaptureService : Service() {
         val resultRef = AtomicReference<JSONObject?>(null)
         val latch = CountDownLatch(1)
         captureHandler?.post {
+            var image: Image? = null
             try {
                 // أول لقطة بعد الإقلاع تحتاج لحظة حتى تتوفر — ننتظرها قليلاً
-                var image: Image? = null
                 val startWait = SystemClock.elapsedRealtime()
                 while (image == null && SystemClock.elapsedRealtime() - startWait < waitFirstMs) {
                     SystemClock.sleep(40)
                     image = imageReader?.acquireLatestImage()
                 }
                 if (image == null) throw IllegalStateException("لم تتوفر صورة من الشاشة")
-                val plane = image.planes[0]
+                val plane = image!!.planes[0]
                 val buffer = plane.buffer
                 val pixelStride = plane.pixelStride
                 val rowStride = plane.rowStride
@@ -188,7 +196,8 @@ class ScreenCaptureService : Service() {
                     width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888
                 )
                 bmp.copyPixelsFromBuffer(buffer)
-                image.close()
+                image!!.close()   // أغلقنا الصورة هنا — أخيراً يغلق ما تبقى عند أي استثناء (إصلاح تسريب)
+                image = null
                 if (rowPadding > 0) {
                     val cropped = Bitmap.createBitmap(bmp, 0, 0, width, height)
                     bmp.recycle()
@@ -214,6 +223,9 @@ class ScreenCaptureService : Service() {
             } catch (e: Exception) {
                 resultRef.set(errJson("فشل الالتقاط: ${e.message}"))
             } finally {
+                // إصلاح تسريب: فشل بعد أخذ الصورة (مثل فشل createBitmap)
+                // كان يترك Image مفتوحة فيقفل قارئ الصور — الإغلاق دائماً هنا
+                try { image?.close() } catch (_: Exception) {}
                 latch.countDown()
             }
         }
