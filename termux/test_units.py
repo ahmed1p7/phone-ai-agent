@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import executor
 import learning
 import matcher
+from matcher import normalize
 import pattern_detector
 import performance
 import phone
@@ -595,6 +596,35 @@ assert _d_tap == "allow"
 _d_free, _ = security.check_action("type", {"text": "سلام"}, active_package="com.whatsapp")
 assert _d_free == "allow" or _d_free == "ask"  # خارج المحروس: القواعد العامة فقط
 ok("الحماية داخل التطبيقات المحروسة (M4)", "لا لقطات ولا كتابة داخل بنك/محفظة")
+
+# ٣٤) M5 — التطبيع يوحّد الأرقام العربية والترقيم (ئ→ي قاعدة قائمة)
+assert normalize("٥ دقائق و ٣ مرات") == "5 دقايق و 3 مرات"
+assert normalize("مرحبا؟ جيد، تمام؛") == "مرحبا? جيد, تمام;"
+assert normalize("٩٩٪") == "99%"
+ok("تطبيع الأرقام والترقيم (M5)", "٠-٩ → 0-9 و ؟،؛ → Latin")
+
+# ٣٥) M5 — أوامر إنجليزية بالكامل (خريطة الأفعال الثنائية)
+steps = planner.parse_steps("open youtube")
+assert steps and steps[0]["intent"] == "open" and steps[0]["value"] == "youtube", steps
+steps = planner.parse_steps("click subscribe")
+assert steps[0]["intent"] == "click" and steps[0]["value"] == "subscribe", steps
+steps = planner.parse_steps("type hello world")
+assert steps[0]["intent"] == "type" and steps[0]["value"] == "hello world", steps
+steps = planner.parse_steps("scroll down")
+assert steps[0]["intent"] == "scroll", steps
+steps = planner.parse_steps("go back")
+assert steps[0]["intent"] == "back", steps
+steps = planner.parse_steps("Open YouTube")   # حالة أحرف مختلفة
+assert steps[0]["intent"] == "open" and steps[0]["value"] == "YouTube", steps
+ok("الأوامر الإنجليزية (M5)", "open/click/type/scroll/back")
+
+# ٣٦) M5 — أوامر مزيج عربي/إنجليزي في نفس الجملة
+steps = planner.parse_steps("افتح youtube ثم اضغط subscribe")
+assert len(steps) == 2 and steps[0]["intent"] == "open" and steps[0]["value"] == "youtube", steps
+assert steps[1]["intent"] == "click" and steps[1]["value"] == "subscribe", steps
+steps = planner.parse_steps("open واتساب then click خالد")
+assert len(steps) == 2 and steps[0]["value"] == "واتساب" and steps[1]["value"] == "خالد", steps
+ok("الأوامر المختلطة عربي/إنجليزي (M5)", "فعل عربي + اسم لاتيني و العكس")
 
 print()
 print("=" * 48)

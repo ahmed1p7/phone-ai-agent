@@ -15,15 +15,15 @@ import re
 from matcher import normalize
 from matcher.fuzzy import similarity
 
-# أفعال الأمر → نوايا
+# أفعال الأمر → نوايا (M5 — خريطة أفعال ثنائية اللغة: عربي + إنجليزي + أوامر مزيج)
 _INTENTS = [
-    ("open",     r"(?:افتح|فتح|شغل|شغّل|روح|روحي| launch|open)\s+(.+)"),
-    ("click",    r"(?:اضغط|اضغطي|اضغطوا|انقر|كبس|دوس|باس)\s*(?:على\s+|في\s+|زر\s+|ب\s+)?(.+)"),
-    ("type",     r"(?:اكتب|اكتبي|اكتبوا|دوّن|دون|type)\s+(.+)"),
-    ("scroll",   r"(?:مرر|مرري|اسحب|اسحبي|اسكرول|سكرول)(?:\s+(لأسفل|للاسفل|للاسفل|تحت|لأعلى|للاعلى|للاعلى|فوق|لليمين|يمين|لليسار|يسار))?"),
-    ("back",     r"(?:ارجع|ارجعي|رجوع|رجع|بروك|تراجع|back)"),
-    ("home",     r"(?:الرئيسية|الرئيسيه|الشاشة الرئيسية|home|ديباق)"),
-    ("screenshot", r"(?:التقط صورة|التقط|لقطة|صورة|سكرينشوت|screenshot)"),
+    ("open",     r"(?:افتح|فتح|شغل|شغّل|روح|روحي|launch|open|start)\s+(.+)"),
+    ("click",    r"(?:اضغط|اضغطي|اضغطوا|انقر|كبس|دوس|باس|click|tap|press|hit)\s*(?:على\s+|في\s+|زر\s+|ب\s+|on\s+)?(.+)"),
+    ("type",     r"(?:اكتب|اكتبي|اكتبوا|دوّن|دون|دوين|type|write|enter)\s+(.+)"),
+    ("scroll",   r"(?:مرر|مرري|اسحب|اسحبي|اسكرول|سكرول|scroll|swipe)(?:\s+(لأسفل|للاسفل|للاسفل|تحت|لأعلى|للاعلى|للاعلى|فوق|لليمين|يمين|لليسار|يسار|down|up|left|right))?"),
+    ("back",     r"(?:ارجع|ارجعي|رجوع|رجع|بروك|تراجع|back|go\s+back)"),
+    ("home",     r"(?:الرئيسية|الرئيسيه|الشاشة الرئيسية|home screen|home|ديباق)"),
+    ("screenshot", r"(?:التقط صورة|التقط|لقطة|صورة|سكرينشوت|capture screen|take a screenshot|screenshot)"),
 ]
 
 
@@ -35,8 +35,8 @@ def _clean_value(value):
 
 
 def _split_steps(task):
-    """تقسيم الأمر إلى أجزاء: «ثم» دائماً، و«و» فقط قبل فعل أمر جديد"""
-    parts = re.split(r"\s+(?:ثم|بعدين|و بعدين)\s+", task)
+    """تقسيم الأمر إلى أجزاء: «ثم» (عربي/إنجليزي then) دائماً، و«و» فقط قبل فعل أمر جديد"""
+    parts = re.split(r"\s+(?:ثم|بعدين|و\s+بعدين|then|and\s+then)\s+", task, flags=re.IGNORECASE)
     if len(parts) > 1:
         return [p.strip() for p in parts if p.strip()]
     # «و» الوصل: نقسم فقط إذا تلاها فعل أمر معروف
@@ -47,7 +47,7 @@ def _split_steps(task):
 
 def parse_steps(task):
     """
-    تحليل نص الأمر إلى قائمة نوايا:
+    تحليل نص الأمر إلى قائمة نوايا (عربي/إنجليزي/مزيج — M5):
     [{"intent": "open", "value": "انستغرام"}, {"intent": "click", "value": "البلوتوث"}, ...]
     يرجع قائمة فارغة إن لم يفهم شيئاً.
     """
@@ -55,7 +55,7 @@ def parse_steps(task):
     for chunk in _split_steps(task):
         matched = False
         for intent, pattern in _INTENTS:
-            m = re.search(pattern, chunk)
+            m = re.search(pattern, chunk, re.IGNORECASE)
             if m:
                 g = m.group(1) if m.groups() else None
                 value = (g or "").strip()
