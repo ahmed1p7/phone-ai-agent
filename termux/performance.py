@@ -25,6 +25,59 @@ LAYERS = {
 }
 
 
+def extended_report_lines(wake=None, asr_results=None, daemon_status=None,
+                          apps=None, app_stats=None):
+    """
+    M8 — أقسام إضافية للتقرير (دالة نقية: تأخذ القواميس وترجع سطور):
+    كلمة التنبيه (مرات السماع/التسليم ونسبة الإفادة)، الوكيل الدائم،
+    محركات الصوت (آخر قياس)، سجل التطبيقات ونسب نجاح الأوامر داخلها.
+    """
+    lines = []
+    lines.append("مؤشرات الصوت والاستمرارية (M8):")
+    if wake:
+        hits = int(wake.get("hits", 0) or 0)
+        sent = int(wake.get("commands_sent", 0) or 0)
+        rate = (100.0 * sent / hits) if hits else 0.0
+        lines.append("  كلمة التنبيه: {} سماع، {} أمر سُلّم ({:.0f}% إفادة)".format(
+            hits, sent, rate))
+        if wake.get("battery_pct") is not None:
+            lines.append("  بطارية الجهاز: {}%{}".format(
+                wake.get("battery_pct"),
+                " — كلمة التنبيه معطلة مؤقتاً (أقل من الحد)" if wake.get("battery_low") else ""))
+        if wake.get("last_error"):
+            lines.append("  آخر خطأ في كلمة التنبيه: {}".format(wake.get("last_error")))
+    else:
+        lines.append("  كلمة التنبيه: غير متاحة الآن (التطبيق غير متصل أو الخدمة متوقفة)")
+    if asr_results:
+        for name, r in asr_results.items():
+            if isinstance(r, dict) and int(r.get("n", 0)) > 0:
+                lines.append("  محرك «{}»: دقة {:.0f}% — متوسط زمن {}ms ({} عبارات)".format(
+                    name, float(r.get("accuracy", 0)) * 100.0,
+                    int(r.get("latency_ms", 0)), int(r.get("n", 0))))
+    else:
+        lines.append("  محركات الصوت: لم تُقس بعد — python eiko.py --asr-test")
+    if daemon_status:
+        lines.append("  الوكيل الدائم: {} — أوامر منفذة {}{}".format(
+            "يعمل" if daemon_status.get("running") else "متوقف",
+            daemon_status.get("commands_done", 0),
+            " — منذ " + time.strftime("%H:%M", time.localtime(daemon_status["started_at"]))
+            if daemon_status.get("started_at") else ""))
+    else:
+        lines.append("  الوكيل الدائم: متوقف — python eiko.py --daemon-start")
+    if apps:
+        lines.append("  سجل التطبيقات: {} تطبيقاً ({})".format(
+            apps.get("total", 0),
+            "، ".join("{}: {}".format(k, v) for k, v in list((apps.get("categories") or {}).items())[:4])))
+    if app_stats:
+        best = sorted(app_stats.items(), key=lambda kv: -kv[1].get("runs", 0))[:3]
+        pieces = []
+        for pkg, s in best:
+            runs = int(s.get("runs", 0)) or 1
+            pieces.append("{}: {:.0f}%".format(pkg, 100.0 * int(s.get("ok", 0)) / runs))
+        lines.append("  أعلى التطبيقات استخداماً (نسبة نجاح أوامرها): " + "، ".join(pieces))
+    return lines
+
+
 def log_run(task, layer, ms, ok, steps=0, note=""):
     """تسجيل مهمة واحدة: أي طبقة حلّتها وكم أخذت"""
     paths.ensure_dirs()

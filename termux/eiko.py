@@ -1191,6 +1191,40 @@ def main():
 
     if args.report is not None:
         performance.report(days=args.report)
+        # M8 — أقسام إضافية: كلمة التنبيه/الوكيل الدائم/محركات الصوت/التطبيقات
+        wake = None
+        try:
+            res = phone.wake_status()
+            if res.get("ok") or "running" in res:
+                wake = res
+        except Exception:
+            pass
+        asr_results = None
+        try:
+            asr_results = asr.load_results() or None
+        except Exception:
+            pass
+        daemon_status = None
+        try:
+            st = daemon.read_status()
+            daemon_status = st if st.get("pid") else None
+        except Exception:
+            pass
+        apps = None
+        try:
+            apps = app_registry.summary()
+        except Exception:
+            pass
+        app_stats = None
+        try:
+            app_stats = context_mod.app_stats() or None
+        except Exception:
+            pass
+        print()
+        for line in performance.extended_report_lines(
+                wake=wake, asr_results=asr_results,
+                daemon_status=daemon_status, apps=apps, app_stats=app_stats):
+            print(line)
         return
 
     # M7D — أدوات محلية (بطارية/وقت/شبكة/تذكير/رسائل) تعمل حتى بلا تطبيق أندرويد

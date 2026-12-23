@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 
 # مجلد بيانات مؤقت للاختبارات حتى لا نلمس /sdcard ولا بيانات حقيقية
 TEST_DATA = tempfile.mkdtemp(prefix="eiko_test_")
@@ -770,6 +771,27 @@ assert helpers.notifications_summary([]) == "لا إشعارات جديدة."
 _many2 = [{"package": "com.x", "title": "عنوان {}".format(i), "text": ""} for i in range(8)]
 assert "إشعارات أخرى" in helpers.notifications_summary(_many2, limit=5)
 ok("تلخيص الإشعارات (M7E)", "قراءة صوتية + حجب إشعارات المحروسة (رموز البنك)")
+
+# ٤٦) M8 — أقسام التقرير الموسع (دالة نقية)
+_wake = {"hits": 10, "commands_sent": 8, "battery_pct": 40, "battery_low": False,
+         "last_error": ""}
+_asr = {"termux": {"n": 5, "accuracy": 0.8, "latency_ms": 900}}
+_da = {"running": True, "commands_done": 7, "started_at": time.time() - 3600}
+_apps = {"total": 42, "categories": {"messaging": 6, "media": 9}}
+_astats = {"com.whatsapp": {"runs": 10, "ok": 8}, "com.instagram.android": {"runs": 4, "ok": 4}}
+_lines = performance.extended_report_lines(wake=_wake, asr_results=_asr,
+                                           daemon_status=_da, apps=_apps, app_stats=_astats)
+_joined = "\n".join(_lines)
+assert "10 سماع" in _joined and "8 أمر" in _joined and "80% إفادة" in _joined
+assert "دقة 80%" in _joined and "900ms" in _joined
+assert "يعمل" in _joined and "أوامر منفذة 7" in _joined
+assert "42 تطبيقاً" in _joined
+assert "com.whatsapp: 80%" in _joined
+# الحالات الفارغة لا تنهار
+_empty = performance.extended_report_lines()
+assert any("غير متاحة" in l or "متوقف" in l or "لم تُقس" in l for l in _empty)
+assert len(_empty) >= 3
+ok("تقرير الأداء الموسع (M8)", "كلمة التنبيه + الصوت + الوكيل + التطبيقات")
 
 print()
 print("=" * 48)
