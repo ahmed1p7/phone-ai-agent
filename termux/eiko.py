@@ -51,6 +51,7 @@ import context as context_mod
 import daemon
 import executor
 import app_registry
+import helpers
 import learning
 import local_models
 import pattern_detector
@@ -423,11 +424,23 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     if filtered_apps is not None:
         apps_list = filtered_apps
 
-    # ============ M7C — قراءة الشاشة صوتاً (شجرة العناصر — بلا أي نموذج) ============
+    # ============ M7C/M7D — فهم النوايا السريع (قراءة الشاشة والأدوات المحلية) ============
     try:
         _intents = planner.parse_steps(task)
     except Exception:
         _intents = []
+
+    # ============ M7D — الأدوات المساعدة المحلية (بلا تطبيق أندرويد) ============
+    if helpers.is_helper(task) or (
+            _intents and _intents[0].get("intent") == "open"
+            and helpers.looks_like_url(_intents[0].get("value", ""))):
+        answer = helpers.handle(task, confirm=(confirm_fn or security.confirm))
+        if answer:
+            print(answer)
+            voice.speak(answer)
+            return {"success": True, "summary": answer, "layer": "أداة محلية"}
+
+    # ============ M7C — قراءة الشاشة صوتاً (شجرة العناصر — بلا أي نموذج) ============
     if len(_intents) == 1 and _intents[0].get("intent") == "read_screen":
         if security.is_protected(phone.LAST_ACTIVE_PACKAGE):
             print("مرفوض أمنياً: لا أقرأ شاشة تطبيق محروس صوتاً.")
@@ -1171,6 +1184,14 @@ def main():
 
     if args.report is not None:
         performance.report(days=args.report)
+        return
+
+    # M7D — أدوات محلية (بطارية/وقت/شبكة/تذكير/رسائل) تعمل حتى بلا تطبيق أندرويد
+    if args.task and helpers.is_helper(args.task):
+        answer = helpers.handle(args.task, confirm=security.confirm)
+        if answer:
+            print(answer)
+            voice.speak(answer)
         return
 
     if not _wait_phone_ready():

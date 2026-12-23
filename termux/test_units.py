@@ -722,6 +722,38 @@ _many = {"ok": True, "ui_tree": [{"text": "نص {}".format(i)} for i in range(20
 assert "عناصر أخرى" in planner.summarize_screen(_many, max_items=10)
 ok("قراءة الشاشة صوتاً (M7C)", "شجرة العناصر → ملخص منطوق + كشف محتوى مرئي")
 
+# ٤٣) M7D — الأدوات المساعدة: صيغ نقية (بطارية/شبكة/وقت/رسائل/روابط)
+import helpers
+import datetime as _dt
+assert helpers.format_battery({"percentage": 78, "status": "charging"}) == "البطارية 78% تُشحن الآن"
+assert "مكتملة" in helpers.format_battery({"percentage": 100, "status": "full"})
+assert helpers.format_battery({}) is None
+assert "متصل" in helpers.format_wifi({"ssid": "HOME_NET", "speed": 54})
+assert "مطفأ" in helpers.format_wifi({})
+assert "ضعيفة" in helpers.format_wifi({"ssid": "X", "rssi": -90})
+assert helpers.format_time(_dt.datetime(2026, 12, 23, 15, 5)) == "الساعة 03:05 مساءً"
+assert helpers.sms_summary([]) == "لا رسائل مقروءة."
+_sms = helpers.sms_summary([{"number": "0551234567", "text": "  أهلاً  بك   "}], limit=3)
+assert "0551****67" in _sms and "أهلاً بك" in _sms, _sms
+assert helpers.looks_like_url("youtube.com") is True
+assert helpers.looks_like_url("https://example.com/x") is True
+assert helpers.looks_like_url("www.google.com") is True
+assert helpers.looks_like_url("واتساب") is False
+assert helpers.looks_like_url("") is False
+ok("صيغ الأدوات المساعدة (M7D)", "بطارية/شبكة/وقت/رسائل مقنعة + كشف الروابط")
+
+# ٤٤) M7D — توجيه الأدوات + الرسائل لا تُقرأ إلا بموافقة صريحة
+assert helpers.is_helper("كم البطارية") is True
+assert helpers.is_helper("كم الساعة") is True
+assert helpers.is_helper("وش الواي فاي") is True
+assert helpers.is_helper("ذكرني بموعد الدكتور") is True
+assert helpers.is_helper("اقرا الرسائل") is True
+assert helpers.is_helper("افتح واتساب") is False
+assert helpers.is_helper("اضغط موافق") is False
+assert "موافقتك" in helpers.read_sms(confirm=None)            # بلا موافقة → رفض
+assert "موافقتك" in helpers.read_sms(confirm=lambda q: False)  # رفض المستخدم → رفض
+ok("توجيه الأدوات المساعدة (M7D)", "«اقرأ الرسائل» لا يجوز إلا بموافقة صريحة")
+
 print()
 print("=" * 48)
 print("كل الاختبارات نجحت ({} اختباراً).".format(PASSED))
