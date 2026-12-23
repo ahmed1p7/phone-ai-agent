@@ -1,5 +1,14 @@
 name: بناء ونشر تحديث إيكو
 
+# الجزء 1 — نشر تلقائي كامل:
+#   كل دفعة إلى main تنشر إصداراً جديداً **بشرط** نجاح اختبارات الوحدة
+#   وبوابة التوقيع (apksigner verify). أي فشل فيها = لا نشر إطلاقاً.
+# التزامن: دفعتان متتاليتان لا تبنيان في وقت واحد — تنتظران بالترتيب
+#   (cancel-in-progress: false) حتى لا تُنشر إصدارات برقم معكوس.
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
 on:
   push:
     branches: ['main']   # الفرع الافتراضي فقط — حتى ينشر تعديل واحد إصداراً واحداً
@@ -8,19 +17,29 @@ on:
 permissions:
   contents: read
 
+env:
+  # رقم الإصدار الداخلي = الأساس + رقم تشغيل الـ workflow (يتزايد دائماً).
+  # تطبيق أندرويد والمحدِّث داخل التطبيق يرفضان رقماً لا يزيد — الأساس 1000
+  # يترك مجالاً معقولاً قبل أي قيمة سابقة يدوية (كانت 4-6).
+  VERSION_BASE: '1000'
+
 jobs:
   publish:
-    name: بناء APK ونشره على قناة التحديث
+    name: بناء APK موقّع ونشر إصدار جديد
     runs-on: ubuntu-latest
     steps:
       - name: سحب الكود
         uses: actions/checkout@v4
 
-      - name: تجهيز Java 17
+      # الجزء 1.5 — تخزين مؤقت لـ Gradle والاعتمادات: بناء أسرع وحماية من
+      # إعادة تنزيل كل حزمة في كل تشغيل. setup-java يخبّئ ~/.gradle/caches
+      # و ~/.gradle/wrapper تلقائياً عند cache: gradle.
+      - name: تجهيز Java 17 (مع تخزين Gradle المؤقت)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: تجهيز حزم Android SDK
         run: |
@@ -38,28 +57,33 @@ jobs:
           ls "$ANDROID_HOME/platforms" 2>/dev/null || true
           ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
 
-      - name: اختبارات الوحدة (بوابة الرمز + بصمة SHA-256)
+      # ============ بوابة 1: اختبارات الوحدة ============
+      # تنفّذ قبل أي شيء آخر — فشلها = لا بناء ولا نشر.
+      - name: اختبارات الوحدة (بوابة الرمز + بصمة SHA-256 + الصوت النقي)
         run: |
           set -e
           cd android-app
           ./gradlew :app:testReleaseUnitTest --stacktrace
-          echo "نجحت اختبارات الوحدة: بوابة الرمز (401/200) + بصمة SHA-256"
+          echo "نجحت اختبارات الوحدة: بوابة الرمز (401/200) + بصمة SHA-256 + الصوت النقي"
 
-      - name: حساب رقم الإصدار التالي
+      # ============ رقم الإصدار: أساس + رقم التشغيل ============
+      # versionCode يتزايد كل إصدار بلا أي رفع يدوي (run number رتيب التصاعد).
+      # versionName = أساس version.properties + رقم التشغيل، مثل 2.2.42.
+      # حماية إضافية: إن كان آخر إصدار منشور أعلى (نظرياً لا يحدث) نأخذ الأعلى+1.
+      - name: حساب رقم الإصدار التالي (أساس + رقم التشغيل)
         id: ver
         run: |
           set -euo pipefail
-          CODE=$(grep -E '^versionCode=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
-          BASE=$(grep -E '^versionName=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
+          BASE_NAME=$(grep -E '^versionName=' android-app/version.properties | cut -d= -f2 | tr -d ' ')
+          CODE=$(( VERSION_BASE + GITHUB_RUN_NUMBER ))
           CHANNEL=https://raw.githubusercontent.com/ahmed1p7/phone-ai-agent-releases/main/version.json
           LATEST=$(curl -sS --max-time 20 "$CHANNEL" | jq -r '.versionCode // 0' 2>/dev/null || echo 0)
           if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then LATEST=0; fi
           if [ "$LATEST" -ge "$CODE" ]; then CODE=$((LATEST + 1)); fi
-          # اسم الإصدار = الأساس + الرقم (مثال: 2.1.4) — فريد لكل إصدار منشور
-          NAME="$BASE.$CODE"
+          NAME="$BASE_NAME.$GITHUB_RUN_NUMBER"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "الإصدار $NAME — الرمز $CODE"
+          echo "الإصدار $NAME — الرمز $CODE (الأساس $VERSION_BASE + التشغيل $GITHUB_RUN_NUMBER)"
 
       # الوحدة 0 — مفتاح التوقيع من أسرار GitHub فقط (لا يوجد مفتاح في المستودع):
       # EIKO_KEYSTORE_BASE64 = ملف .jks مرمّزاً base64 — يُفك هنا إلى مكانه المؤقت.
@@ -80,7 +104,10 @@ jobs:
             echo "لا يوجد EIKO_KEYSTORE_BASE64 في الأسرار — سيبنى إصدار غير موقّع (فحص ترجمة فقط، بلا نشر)"
           fi
 
-      - name: بناء APK
+      # ============ البناء مع إعادة محاولة ============
+      # Maven Central قد يعيد HTTP 429 مؤقتاً وأفشل تشغيلاً سابقاً —
+      # نعيد المحاولة حتى 3 مرات بانتظار قصير قبل الاستسلام.
+      - name: بناء APK (مع إعادة محاولة عند أخطاء Maven المؤقتة)
         env:
           EIKO_KEYSTORE_FILE: ${{ github.workspace }}/android-app/keystore/eiko-release.jks
           EIKO_KEYSTORE_PASSWORD: ${{ secrets.EIKO_KEYSTORE_PASSWORD }}
@@ -88,9 +115,20 @@ jobs:
           EIKO_KEY_PASSWORD: ${{ secrets.EIKO_KEY_PASSWORD }}
         run: |
           cd android-app
-          ./gradlew assembleRelease -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }}
+          ATTEMPT=1
+          until ./gradlew assembleRelease -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }} --stacktrace; do
+            if [ "$ATTEMPT" -ge 3 ]; then
+              echo "::error::فشل البناء بعد 3 محاولات"
+              exit 1
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+            echo "محاولة بناء فاشلة — إعادة المحاولة $ATTEMPT/3 (مثلاً HTTP 429 من Maven) بعد 20 ثانية..."
+            sleep 20
+          done
           ls -la app/build/outputs/apk/release/
 
+      # ============ بوابة 2: التوقيع ============
+      # يفشل الإصدار بصوت عال إن كان APK غير موقّع أو تعذّر إثبات صحة التوقيع.
       - name: بوابة التوقيع — يفشل الإصدار بصوت عال إن كان APK غير موقّع
         run: |
           set -euo pipefail
@@ -116,6 +154,11 @@ jobs:
           "$APKSIGNER" verify --print-certs "$APK"
           echo "APK موقّع — التوقيع صالح وسيُنشر"
 
+      # ============ النشر على قناة التحديث ============
+      # الإصدار يُنشر في المستودع العام phone-ai-agent-releases (قناة التحديث)
+      # مع ملف APK + البيان version.json (versionCode, versionName, apkUrl,
+      # sha256, size, publishedAt) + ملاحظات من رسائل الالتزامات.
+      # ثم تنظيف: الاحتفاظ بآخر 10 إصدارات فقط — وحذف الأقدم أبداً لا يشمل الأحدث.
       - name: نشر الإصدار على قناة التحديث
         if: steps.ks.outputs.signed == 'true'
         env:
@@ -127,6 +170,7 @@ jobs:
           APK=android-app/app/build/outputs/apk/release/app-release.apk
           REPO=ahmed1p7/phone-ai-agent-releases
           BRANCH=$(gh api "repos/$REPO" --jq .default_branch)
+          # ملاحظات الإصدار من رسائل الالتزامات الأخيرة
           NOTES=$(git log -8 --pretty=format:'- %s')
           # اسم الملف المنشور يطابق الرابط داخل البيان
           cp "$APK" "eiko-$NAME.apk"
@@ -137,10 +181,13 @@ jobs:
           SHA=$(sha256sum "eiko-$NAME.apk" | awk '{print $1}')
           echo "بصمة APK $NAME: $SHA"
 
-          # البيان العام version.json — التطبيق يقرأه من raw.githubusercontent
+          # البيان العام version.json — التطبيق يقرأه من raw.githubusercontent.
+          # حقول إلزامية: versionCode, versionName, apkUrl, sha256, size, publishedAt
+          # (يبقى apkSize للتوافق مع النسخ المثبتة الأقدم).
           jq -n --argjson code "$CODE" --arg name "$NAME" --arg notes "$NOTES" \
                 --arg apk "$APK_URL" --argjson size "$SIZE" --arg sha "$SHA" \
-                '{versionCode:$code, versionName:$name, notes:$notes, apkUrl:$apk, apkSize:$size, sha256:$sha, publishedAt:(now|todateiso8601)}' > version.json
+                '{versionCode:$code, versionName:$name, notes:$notes, apkUrl:$apk,
+                  size:$size, apkSize:$size, sha256:$sha, publishedAt:(now|todateiso8601)}' > version.json
           cat version.json
 
           # 1) الإصدار مع ملف APK (صفحة إصدارات يراها الناس)
@@ -152,14 +199,28 @@ jobs:
           fi
 
           # 2) تحديث البيان في جذر المستودع العام
-          SHA=$(gh api "repos/$REPO/contents/version.json" --jq .sha 2>/dev/null || true)
+          SHA_JSON=$(gh api "repos/$REPO/contents/version.json" --jq .sha 2>/dev/null || true)
           B64=$(base64 -w0 version.json)
-          if [ -n "$SHA" ]; then
-            jq -n --arg msg "release: v$CODE" --arg content "$B64" --arg sha "$SHA" --arg targetBranch "$BRANCH" '{message:$msg,content:$content,sha:$sha,branch:$targetBranch}' > payload.json
+          if [ -n "$SHA_JSON" ]; then
+            jq -n --arg msg "release: v$CODE" --arg content "$B64" --arg sha "$SHA_JSON" --arg targetBranch "$BRANCH" '{message:$msg,content:$content,sha:$sha,branch:$targetBranch}' > payload.json
           else
             jq -n --arg msg "release: v$CODE" --arg content "$B64" --arg targetBranch "$BRANCH" '{message:$msg,content:$content,branch:$targetBranch}' > payload.json
           fi
           gh api "repos/$REPO/contents/version.json" --method PUT --input payload.json --jq '.content.sha'
+
+          # 3) الاحتفاظ بآخر 10 إصدارات فقط — الأقدم يُحذف (الأحدث المنشور للتو
+          #    ليس في القائمة المحذوفة أبداً لأن الترتيب تنازلي والحذف يبدأ من 11).
+          KEEP=10
+          OLD_TAGS=$(gh api "repos/$REPO/releases?per_page=100" --jq ".[$KEEP:] | .[].tag_name" 2>/dev/null || true)
+          if [ -n "$OLD_TAGS" ]; then
+            while IFS= read -r TAG; do
+              [ -z "$TAG" ] && continue
+              echo "تنظيف: حذف إصدار قديم $TAG (أبعد من آخر $KEEP)"
+              gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag || echo "تعذر حذف $TAG — نتجاوز"
+            done <<< "$OLD_TAGS"
+          else
+            echo "لا إصدارات قديمة للحذف (عدد الإصدارات ≤ $KEEP)"
+          fi
 
           echo '--- نُشر الإصدار ---'
           gh release view "v$CODE" --repo "$REPO" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'

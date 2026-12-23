@@ -31,8 +31,21 @@ object UpdateConfig {
     const val CHANNEL_ID = "eiko_updates"
     const val CHANNEL_NAME = "تحديثات إيكو"
 
-    /** فحص دوري كل 6 ساعات (لا يستهلك البطارية) */
-    const val CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    /** فحص دوري كل 6 ساعات افتراضياً — قابل للتغيير من شاشة الإعدادات (الجزء 1) */
+    const val DEFAULT_INTERVAL_HOURS = 6L
+    const val MIN_INTERVAL_HOURS = 1L    // WorkManager لا يقبل دوراً أقل من 15 دقيقة، وساعة حد معقول
+    const val MAX_INTERVAL_HOURS = 72L
+
+    /** مكان حفظ إعدادات التحديث (فاصل الفحص) */
+    const val PREFS = "eiko_update_prefs"
+    const val KEY_INTERVAL_HOURS = "update_interval_hours"
+
+    /**
+     * تقييد فاصل الفحص داخل الحدود المسموحة — دالة نقية (تُختبر بلا أندرويد):
+     * قيمة سالبة/صفر/نص تالف من المستخدم لا تعطّل الفحص — تعود للحد الأدنى.
+     */
+    fun clampIntervalHours(hours: Long): Long =
+        hours.coerceIn(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS)
 
     /** اسم ملف الـ APK المنشور */
     fun apkFileName(versionName: String) = "eiko-$versionName.apk"

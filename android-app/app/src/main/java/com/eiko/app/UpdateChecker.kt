@@ -47,6 +47,12 @@ object UpdateChecker {
         }
     }
 
+    /**
+     * فحص متزامن للاستخدام من UpdateWorker (خيط خلفي كامل).
+     * يرمي الاستثناء عند فشل الشبكة/حد الطلبات — Worker يقرر إعادة المحاولة.
+     */
+    fun checkNow(): UpdateInfo? = fetchLatest()
+
     private fun fetchLatest(): UpdateInfo? {
         // 1) واجهة الإصدارات — المصدر الأحدث
         var fromApi: UpdateInfo? = null
@@ -89,7 +95,7 @@ object UpdateChecker {
             versionCode = code,
             notes = m.optString("notes", "").trim(),
             apkUrl = url,
-            apkSize = m.optLong("apkSize", 0L),
+            apkSize = m.optLong("apkSize", m.optLong("size", 0L)),
             releaseUrl = m.optString("releaseUrl", ""),
             sha256 = m.optString("sha256", "").trim()
         )

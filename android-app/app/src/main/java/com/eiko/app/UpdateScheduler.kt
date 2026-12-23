@@ -1,39 +1,66 @@
 package com.eiko.app
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 
 /**
- * جدولة الفحص الدوري: كل 6 ساعات يفحص التطبيق القناة ويطلّع إشعار إن فيه تحديث.
- * والمجدول يُعاد جدولته بعد كل إقلاع للجهاز.
+ * جدولة الفحص الدوري للتحديثات — الجزء 1: WorkManager بدل AlarmManager.
+ *
+ * لماذا WorkManager؟
+ *  - العمل الدوري يبقى بعد إعادة تشغيل الجهاز وبعد قتل العملية — بلا شيفرة إقلاع.
+ *  - يتوقف تلقائياً في وضع الاستهلاك المنخفض (Doze) ويستأنف لاحقاً — مناسب
+ *    لفحص كل 6 ساعات، وسامحي مع سلوك سامسونج في قتل الخدمات الخلفية.
+ *  - الفاصل قابل للضبط (ساعة كحد أدنى من WorkManager، وافتراضياً 6 ساعات).
+ *
+ * schedule() نفسه يُستدعى من MainActivity و من BOOT — سياسة UPDATE تجعل
+ * إعادة الجدولة عملية آمنة تكراراً وتطبّق أي تغيير في الفاصل فوراً.
  */
 object UpdateScheduler {
 
-    const val ACTION_CHECK = "com.eiko.app.action.CHECK_UPDATE"
-    private const val REQUEST_CODE = 4711
+    const val WORK_NAME = "eiko_update_check"
+    const val WORK_NAME_ONCE = "eiko_update_check_once"
 
+    /** إجراء الفحص القديم (بقي في manifest للتوافق — يحوّل الآن إلى عمل WorkManager) */
+    const val ACTION_CHECK_LEGACY = "com.eiko.app.action.CHECK_UPDATE"
+
+    /** الفاصل الحالي (ساعات) من الإعدادات — افتراضياً 6، داخل حدود 1..72 */
+    fun intervalHours(context: Context): Long {
+        val prefs = context.getSharedPreferences(UpdateConfig.PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getLong(UpdateConfig.KEY_INTERVAL_HOURS, UpdateConfig.DEFAULT_INTERVAL_HOURS)
+        return UpdateConfig.clampIntervalHours(raw)
+    }
+
+    /** تغيير الفاصل من شاشة الإعدادات — يحفظ ثم يعيد الجدولة فوراً */
+    fun setInterval(context: Context, hours: Long) {
+        val clamped = UpdateConfig.clampIntervalHours(hours)
+        context.getSharedPreferences(UpdateConfig.PREFS, Context.MODE_PRIVATE)
+            .edit().putLong(UpdateConfig.KEY_INTERVAL_HOURS, clamped).apply()
+        schedule(context)
+    }
+
+    /** جدولة الفحص الدوري (آمن للتكرار — يحدّث الفاصل إن تغيّر) */
     fun schedule(context: Context) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        am.setInexactRepeating(
-            AlarmManager.RTC_WAKEUP,
-            System.currentTimeMillis() + 60_000L,   // أول فحص بعد دقيقة من فتح التطبيق
-            UpdateConfig.CHECK_INTERVAL_MS,
-            pendingIntent(context)
+        val hours = intervalHours(context)
+        val request = PeriodicWorkRequestBuilder<UpdateWorker>(hours, TimeUnit.HOURS).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request
+        )
+    }
+
+    /** فحص فوري لمرة واحدة (زر «تحقق من التحديثات» أو فحص عند الفتح) */
+    fun runOnce(context: Context) {
+        val request = OneTimeWorkRequestBuilder<UpdateWorker>().build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            WORK_NAME_ONCE, ExistingWorkPolicy.REPLACE, request
         )
     }
 
     fun cancel(context: Context) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        am.cancel(pendingIntent(context))
-    }
-
-    private fun pendingIntent(context: Context): PendingIntent {
-        val intent = Intent(context, UpdateCheckReceiver::class.java).setAction(ACTION_CHECK)
-        return PendingIntent.getBroadcast(
-            context, REQUEST_CODE, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
 }

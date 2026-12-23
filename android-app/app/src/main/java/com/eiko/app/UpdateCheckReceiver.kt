@@ -3,10 +3,14 @@ package com.eiko.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 
 /**
- * يستقبل تنبيه المجدول (وإقلاع الجهاز) ويشغّل فحص التحديث في الخلفية.
+ * يستقبل إقلاع الجهاز (وطلبات الفحص الفوري) ويعيد جدولة فحص التحديثات.
+ *
+ * الجزء 1 — WorkManager يحفظ العمل الدوري عبر إعادة التشغيل تلقائياً،
+ * لذا الإقلاع هنا مجرد ضمان إضافي (إعادة جدولة بسياسة UPDATE آمنة دائماً).
+ * الفحص نفسه صار داخل UpdateWorker (خيط خلفي كامل) بدل goAsync الذي
+ * كان محدوداً بعشر ثوان وكان يفشل أحياناً عند بطء شبكة GitHub.
  */
 class UpdateCheckReceiver : BroadcastReceiver() {
 
@@ -14,20 +18,7 @@ class UpdateCheckReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> UpdateScheduler.schedule(app)
-            UpdateScheduler.ACTION_CHECK -> {}
-            else -> return
-        }
-
-        val pending = goAsync()
-        UpdateChecker.check(force = false) { result ->
-            result.onSuccess { info ->
-                if (info != null) {
-                    Log.i("EikoUpdate", "يوجد تحديث متاح: " + info.versionName)
-                    UpdateNotifier.show(app, info)
-                }
-            }
-            result.onFailure { Log.w("EikoUpdate", "فشل الفحص المجدول", it) }
-            pending.finish()
+            UpdateScheduler.ACTION_CHECK_LEGACY -> UpdateScheduler.runOnce(app)
         }
     }
 }
