@@ -54,6 +54,17 @@
     <string name="install_permission_needed">اسمح لتطبيق إيكو بتثبيت الحزم من مصدر غير معروف</string>
     <string name="install_failed">تعذّر فتح مثبت الحزم</string>
 
+    <!-- M3 — كلمة التنبيه «يا إيكو» -->
+    <string name="btn_wake">تفعيل كلمة التنبيه «يا إيكو» (المساعد الدائم)</string>
+    <string name="btn_wake_model">استيراد نموذج كلمة التنبيه (ملف ZIP من alphacephei.com/vosk/models)</string>
+    <string name="wake_started">كلمة التنبيه تعمل — قل: يا إيكو ثم أمرك مباشرة</string>
+    <string name="wake_stopped">أُوقفت كلمة التنبيه</string>
+    <string name="wake_start_failed">رفض النظام بدء خدمة الميكروفون — افتح التطبيق في المقدمة وحاول مرة أخرى</string>
+    <string name="wake_permission_needed">امنح إيكو صلاحية الميكروفون (يطلبها النظام الآن — مرة واحدة)</string>
+    <string name="wake_model_missing">نموذج كلمة التنبيه غير موجود — اضغط «استيراد نموذج كلمة التنبيه» أولاً (ZIP صغير ~40MB)</string>
+    <string name="wake_model_imported">استُورد النموذج ✓ — اضغط الآن «تفعيل كلمة التنبيه»</string>
+    <string name="wake_model_failed">فشل استيراد النموذج — تأكد أنه ZIP نموذج Vosk سليم</string>
+
     <!-- الوحدة 0 — التحقق من بصمة ملف التحديث -->
     <string name="verifying_sha">جارٍ التحقق من بصمة الملف (SHA-256)…</string>
     <string name="sha_ok">البصمة مطابقة — الملف سليم</string>

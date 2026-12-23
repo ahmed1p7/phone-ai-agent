@@ -454,6 +454,70 @@ assert _post(_dbase + "/command", {"text": ""},
 _dsrv.shutdown()
 ok("بوابة الأوامر 401/200 + الاستلام (M2)", "POST /command برمز الإقران فقط")
 
+# ٢٧) M3 — تفريغ ملف صوتي بأول محرك ملفات متاح (محركات وهمية — termux يُتخطى)
+class _FakeFileEngine(object):
+    name = "fakevosk"
+    def available(self):
+        return True, ""
+    def transcribe_file(self, wav_path, language=None):
+        return "افتح الكاميرا"
+
+class _FakeBrokenEngine(object):
+    name = "fakebroken"
+    def available(self):
+        return True, ""
+    def transcribe_file(self, wav_path, language=None):
+        raise RuntimeError("انهيار متعمد")
+
+class _FakeUnavailableEngine(object):
+    name = "fakenotready"
+    def available(self):
+        return False, "غير متاح"
+
+_old_engines = asr._ENGINES
+asr._ENGINES = (_FakeUnavailableEngine, _FakeBrokenEngine, _FakeFileEngine)
+try:
+    # الترتيب: غير المتاح يُتخطى، المتعطل يُتجاوز بأمان، الأول الناجح يفوز
+    text, engine = asr.transcribe_file("/وهم.wav")
+    assert text == "افتح الكاميرا" and engine == "fakevosk", (text, engine)
+finally:
+    asr._ENGINES = _old_engines
+ok("تفريغ ملف صوت بأول محرك متاح (M3)", "غير المتاح والمتعطل يُتخطيان بأمان")
+
+# ٢٨) M3 — استلام أمر صوتي في نقطة نهاية الوكيل (بلا نص → فك الصوت وتنفيذه)
+import base64 as _b64mod
+import wave as _wavmod
+_wav_path = os.path.join(TEST_DATA, "cmd_in.wav")
+with _wavmod.open(_wav_path, "wb") as _w:
+    _w.setnchannels(1)
+    _w.setsampwidth(2)
+    _w.setframerate(16000)
+    _w.writeframes(b"\x00\x00" * 8000)   # ثانية صمت
+with open(_wav_path, "rb") as f:
+    _audio_b64 = _b64mod.b64encode(f.read()).decode("ascii")
+
+_orig_tf = asr.transcribe_file
+asr.transcribe_file = lambda p, language=None: ("افتح الكاميرا", "fakevosk")
+try:
+    _got2 = []
+    _srv2 = daemon.make_server(lambda t: _got2.append(t), port=0)
+    threading.Thread(target=_srv2.serve_forever, daemon=True).start()
+    _base2 = "http://127.0.0.1:%d" % _srv2.server_address[1]
+    # بلا نص لكن مع صوت → يُفك ويُستلم
+    assert _post(_base2 + "/command", {"audio_base64_wav": _audio_b64},
+                 token="daemon_unit0_token") == 200
+    assert _got2 == ["افتح الكاميرا"], _got2
+    # لا نص ولا صوت → رفض
+    assert _post(_base2 + "/command", {}, token="daemon_unit0_token") == 400
+    # النص إن وُجد يُقدَّم على الصوت (أسرع)
+    assert _post(_base2 + "/command", {"text": "افتح واتساب", "audio_base64_wav": _audio_b64},
+                 token="daemon_unit0_token") == 200
+    assert _got2[-1] == "افتح واتساب"
+    _srv2.shutdown()
+finally:
+    asr.transcribe_file = _orig_tf
+ok("أمر صوتي عبر POST /command (M3)", "فُك الصوت ونُفذ كنص + النص له الأولوية")
+
 print()
 print("=" * 48)
 print("كل الاختبارات نجحت ({} اختباراً).".format(PASSED))

@@ -98,6 +98,21 @@
             android:text="@string/btn_capture"
             android:layout_marginTop="8dp" />
 
+        <!-- M3 — كلمة التنبيه «يا إيكو» -->
+        <Button
+            android:id="@+id/btnWake"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_wake"
+            android:layout_marginTop="8dp" />
+
+        <Button
+            android:id="@+id/btnWakeModel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_wake_model"
+            android:layout_marginTop="8dp" />
+
         <Button
             android:id="@+id/btnCheck"
             android:layout_width="match_parent"

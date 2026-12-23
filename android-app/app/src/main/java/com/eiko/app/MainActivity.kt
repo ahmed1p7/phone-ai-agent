@@ -73,6 +73,10 @@ class MainActivity : Activity() {
             requestScreenCapturePermission()
         }
 
+        // M3 — كلمة التنبيه: تفعيل/إيقاف + استيراد نموذج Vosk
+        findViewById<Button>(R.id.btnWake).setOnClickListener { toggleWake() }
+        findViewById<Button>(R.id.btnWakeModel).setOnClickListener { importWakeModel() }
+
         findViewById<Button>(R.id.btnCheck).setOnClickListener { refresh() }
 
         findViewById<Button>(R.id.btnUpdate).setOnClickListener { checkForUpdates(true) }
@@ -208,7 +212,123 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * M3 — تفعيل/إيقاف خدمة كلمة التنبيه «يا إيكو».
+     * تتطلب صلاحية الميكروفون — يطلبها النظام مرة واحدة فقط.
+     */
+    private fun toggleWake() {
+        if (WakeWordService.active) {
+            WakeWordService.requestStop(this)
+            Toast.makeText(this, R.string.wake_stopped, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!WakeAudioPermission.granted(this)) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_MIC)
+            Toast.makeText(this, R.string.wake_permission_needed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (WakeWordService.modelDir(this) == null) {
+            Toast.makeText(this, R.string.wake_model_missing, Toast.LENGTH_LONG).show()
+            return
+        }
+        WakeWordService.setEnabled(this, true)
+        try {
+            WakeWordService.requestStart(this)
+            Toast.makeText(this, R.string.wake_started, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, R.string.wake_start_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC && grantResults.firstOrNull() ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            WakeWordService.modelDir(this) != null) {
+            try {
+                WakeWordService.setEnabled(this, true)
+                WakeWordService.requestStart(this)
+                Toast.makeText(this, R.string.wake_started, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, R.string.wake_start_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /**
+     * M3 — استيراد نموذج Vosk (ملف ZIP): يُفك إلى wake-model بجوار ملفات التطبيق.
+     * مثال: vosk-model-small-en-us-0.15.zip من alphacephei.com/vosk/models
+     */
+    private fun importWakeModel() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent.createChooser(intent, getString(R.string.btn_wake_model)), REQ_WAKE_MODEL)
+    }
+
+    @Deprecated("الواجهة القديمة تكفي — النشاط مبني على Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_WAKE_MODEL && resultCode == RESULT_OK && data != null && data.data != null) {
+            Thread { unzipWakeModel(data.data!!) }.start()
+        }
+    }
+
+    /** فك ضغط نموذج كلمة التنبيه (حماية من zip-slip — مسارات نسبية فقط) */
+    private fun unzipWakeModel(uri: android.net.Uri) {
+        try {
+            val outDir = File(getExternalFilesDir(null) ?: filesDir, "wake-model")
+            if (outDir.exists()) outDir.deleteRecursively()
+            outDir.mkdirs()
+            contentResolver.openInputStream(uri)!!.use { input ->
+                java.util.zip.ZipInputStream(input).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (name.contains("..") || name.startsWith("/")) { zip.closeEntry(); entry = zip.nextEntry; continue }
+                        val target = File(outDir, name)
+                        if (entry.isDirectory) {
+                            target.mkdirs()
+                        } else {
+                            target.parentFile?.mkdirs()
+                            target.outputStream().use { zip.copyTo(it) }
+                        }
+                        zip.closeEntry()
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+            // بعض الأرشيفات تحوّل نموذجاً بداخل مجلد واحد — نرفعه للسطح
+            normalizeWakeModelDir(outDir)
+            handler.post {
+                Toast.makeText(this, R.string.wake_model_imported, Toast.LENGTH_LONG).show()
+                DeviceControlService.log("كلمة التنبيه: استُورد النموذج ✓")
+            }
+        } catch (e: Exception) {
+            handler.post {
+                Toast.makeText(this, R.string.wake_model_failed, Toast.LENGTH_LONG).show()
+                DeviceControlService.log("كلمة التنبيه: فشل استيراد النموذج — ${e.message}")
+            }
+        }
+    }
+
+    /** إن كان النموذج داخل مجلد فرعي واحد (vosk-model-small-…/…) نرفع محتواه سطحاً */
+    private fun normalizeWakeModelDir(root: File) {
+        if (File(root, "conf").exists()) return
+        val children = root.listFiles() ?: return
+        if (children.size == 1 && children[0].isDirectory && File(children[0], "conf").exists()) {
+            val inner = children[0]
+            inner.listFiles()?.forEach { it.renameTo(File(root, it.name)) }
+            inner.delete()
+        }
+    }
+
     companion object {
         const val REQUEST_CAPTURE = 1001
+        const val REQ_MIC = 1002
+        const val REQ_WAKE_MODEL = 1003
     }
 }

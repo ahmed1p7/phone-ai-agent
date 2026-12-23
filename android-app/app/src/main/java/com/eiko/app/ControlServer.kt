@@ -40,10 +40,12 @@ class ControlServer(private val service: DeviceControlService) :
                     "/screenshot" -> json(screenshot(session))
                     "/apps" -> json(service.appsJson())
                     "/logs" -> json(logs())
+                    "/wake" -> json(WakeWordService.statusJson(service))
                     else -> status(404, "مسار غير معروف: $uri")
                 }
                 NanoHTTPD.Method.POST -> when (uri) {
                     "/action" -> handleAction(session)
+                    "/wake" -> handleWake(session)
                     else -> status(404, "مسار غير معروف: $uri")
                 }
                 else -> status(405, "طريقة غير مدعومة")
@@ -161,6 +163,51 @@ class ControlServer(private val service: DeviceControlService) :
             .put("service", DeviceControlService.connected)
             .put("current_app", DeviceControlService.currentPackage)
             .put("screen_capture", ScreenCaptureService.active)
+            .put("wake", WakeWordService.active)
+    }
+
+    /**
+     * M3 — POST /wake {"action":"enable"|"disable"|"calibrate"}
+     * enable: يبدأ خدمة كلمة التنبيه (قد يرفض النظام البدء من الخلفية — الرسالة توضح)
+     * calibrate: يضبط حد السكون من أرضية الضجيج المحيط
+     */
+    private fun handleWake(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val files = HashMap<String, String>()
+        try {
+            session.parseBody(files)
+        } catch (e: Exception) {
+            return status(400, "تعذر قراءة جسم الطلب: ${e.message}")
+        }
+        val action = try {
+            JSONObject(files["postData"] ?: "").optString("action", "")
+        } catch (e: org.json.JSONException) {
+            ""
+        }
+        return when (action) {
+            "enable" -> try {
+                WakeWordService.setEnabled(service, true)
+                WakeWordService.requestStart(service)
+                DeviceControlService.log("كلمة التنبيه: طُلب التفعيل من الوكيل")
+                json(JSONObject().put("ok", true).put("action", "enable"))
+            } catch (e: Exception) {
+                json(JSONObject().put("ok", false)
+                    .put("error", "رفض النظام بدء خدمة الميكروفون من الخلفية — افتح تطبيق إيكو واضغط زر التفعيل"))
+            }
+            "disable" -> {
+                WakeWordService.requestStop(service)
+                DeviceControlService.log("كلمة التنبيه: طُلب الإيقاف من الوكيل")
+                json(JSONObject().put("ok", true).put("action", "disable"))
+            }
+            "calibrate" -> {
+                val srv = WakeWordService.current
+                if (srv == null) {
+                    json(JSONObject().put("ok", false).put("error", "خدمة كلمة التنبيه غير مشغّلة"))
+                } else {
+                    json(srv.calibrate())
+                }
+            }
+            else -> status(400, "action يجب أن تكون enable أو disable أو calibrate")
+        }
     }
 
     private fun logs(): JSONObject {

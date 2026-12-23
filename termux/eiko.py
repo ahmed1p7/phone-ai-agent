@@ -31,6 +31,8 @@
   python eiko.py --daemon-start       # (M2) الوكيل الدائم: قفل إيقاظ + إشعار + إعادة تشغيل
   python eiko.py --daemon-status      # (M2) حالة الوكيل الدائم
   python eiko.py --daemon-stop        # (M2) إيقاف الوكيل الدائم
+  python eiko.py --wake-test          # (M3) فحص خدمة كلمة التنبيه في التطبيق
+  python eiko.py --wake-calibrate     # (M3) معايرة حد السكون لأرضية ضجيجك
   python train.py demo "اسم_المهمة"   # تعليم مهمة جديدة (وضع العرض)
 """
 import argparse
@@ -689,6 +691,48 @@ def daemon_status_print():
             print("  البطارية الآن: {}%".format(pct))
 
 
+def wake_test():
+    """M3 — تقرير حالة كلمة التنبيه في التطبيق (GET /wake عبر بوابة الرمز)"""
+    res = phone.wake_status()
+    if not res.get("ok") and res.get("error"):
+        print("تعذر الوصول لتطبيق إيكو: " + str(res.get("error")))
+        print("فعّل خدمة التحكم أولاً: الإعدادات ← إمكانية الوصول ← إيكو ← تشغيل.")
+        return
+    running = bool(res.get("running"))
+    model_ok = bool(res.get("model_ok"))
+    print("كلمة التنبيه (M3): " + ("تعمل الآن" if running else "متوقفة"))
+    print("  المحرك: {} | النموذج: {}".format(res.get("engine"),
+                                       "موجود" if model_ok else "مفقود — استورده من زر الشاشة الرئيسية"))
+    print("  الكلمات: {}".format("، ".join(res.get("phrases", []))))
+    print("  مرات السماع: {} | أوامر مسلّمة للوكيل: {}".format(
+        res.get("hits", 0), res.get("commands_sent", 0)))
+    if res.get("battery_pct") is not None:
+        line = "  البطارية: {}%".format(res.get("battery_pct"))
+        if res.get("battery_low"):
+            line += " — كلمة التنبيه معطلة مؤقتاً (أقل من 15%)"
+        print(line)
+    if res.get("paused_reason") == "phone_call":
+        print("  متوقفة مؤقتاً: مكالمة هاتفية (لا تسمع مكالمتك)")
+    if res.get("last_error"):
+        print("  آخر خطأ: " + str(res.get("last_error")))
+    if not running:
+        print("للتشغيل: افتح تطبيق إيكو ← زر «تفعيل كلمة التنبيه» (يطلب الميكروفون مرة واحدة).")
+    if running and not model_ok:
+        print("النموذج مفقود: زر «استيراد نموذج كلمة التنبيه» ثم أعد التفعيل.")
+
+
+def wake_calibrate():
+    """M3 — معايرة حد السكون من أرضية الضجيج (POST /wake calibrate)"""
+    res = phone.wake_control("calibrate")
+    if res.get("ok"):
+        print("المعايرة تمت: أرضية الضجيج RMS={} → حد السكون الجديد RMS={}".format(
+            res.get("noise_rms"), res.get("new_silence_rms")))
+        print("قل «يا إيكو» ثم أمرك — سنقطع التسجيل بعد 1.5 ثانية سكون على هذا الحد.")
+    else:
+        print("تعذرت المعايرة: " + str(res.get("error")) +
+              " — يجب أن تكون خدمة كلمة التنبيه مشغّلة (شغّلها من زر الشاشة الرئيسية أولاً).")
+
+
 # ================= المحادثة النصية =================
 
 def interactive_mode(use_replay=True, verbose=False):
@@ -741,6 +785,10 @@ def main():
                         help="(M2) إيقاف الوكيل الدائم")
     parser.add_argument("--daemon-status", action="store_true", dest="daemon_status",
                         help="(M2) حالة الوكيل الدائم: نبضات، بطارية، اتصال التطبيق")
+    parser.add_argument("--wake-test", action="store_true", dest="wake_test",
+                        help="(M3) فحص خدمة كلمة التنبيه «يا إيكو» في التطبيق")
+    parser.add_argument("--wake-calibrate", action="store_true", dest="wake_calibrate",
+                        help="(M3) معايرة حد السكون من أرضية ضجيجك — لتحديد متى ينقطع تسجيل الأمر")
     args = parser.parse_args()
 
     learning.init()
@@ -790,6 +838,14 @@ def main():
         return
     if args.daemon:
         daemon_mode()
+        return
+
+    # M3 — كلمة التنبيه داخل التطبيق
+    if args.wake_test:
+        wake_test()
+        return
+    if args.wake_calibrate:
+        wake_calibrate()
         return
 
     # الإقران مع التطبيق (الوحدة 0): يخزن الرمز في ~/eiko/secrets.json (خارج git)

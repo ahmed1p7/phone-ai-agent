@@ -80,6 +80,19 @@ class DeviceControlService : AccessibilityService() {
         connected = true
         log("تم تفعيل خدمة التحكم (إيكو)")
         startServer()
+        // M3 — بعد الإقلاع (النظام يعيد ربط خدمة إمكانية الوصول تلقائياً): نبدأ
+        // خدمة كلمة التنبيه إن كانت مفعّلة. نوع microphone لا يُسمح ببدئه من
+        // BOOT_COMPLETED مباشرة في أندرويد 14 — هذه هي بوابة البدء البديلة،
+        // وإن رفض النظام: إشعار بفتح التطبيق (ضغطة واحدة تُفعّل الخدمة).
+        if (WakeWordService.isEnabled(this)) {
+            try {
+                WakeWordService.requestStart(this)
+                log("كلمة التنبيه: بدأت تلقائياً مع خدمة التحكم")
+            } catch (e: Exception) {
+                log("كلمة التنبيه: رفض النظام البدء من الخلفية — افتح التطبيق مرة لتفعيلها يدوياً")
+                WakeNotifier.notifyAgentDown(this)
+            }
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

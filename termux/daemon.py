@@ -186,6 +186,23 @@ class _CommandHandler(http.server.BaseHTTPRequestHandler):
             self._reply(400, {"ok": False, "error": "invalid json"})
             return
         text = str(body.get("text", "")).strip()
+        audio_b64 = str(body.get("audio_base64_wav", "") or "")
+        # M3 — أمر مسجل من التطبيق (بلا نص): فك الصوت وفرّغه بمحرك الملفات
+        if not text and audio_b64:
+            try:
+                import base64 as _b64
+                wav = os.path.join(paths.DATA_DIR, "command_in.wav")
+                with open(wav, "wb") as f:
+                    f.write(_b64.b64decode(audio_b64))
+                import asr
+                text, engine_used = asr.transcribe_file(wav)
+                if text:
+                    print("أمر صوتي وارد من التطبيق ({}): {}".format(engine_used, text))
+                else:
+                    print("تعذر تفريغ الأمر الصوتي الوارد — لا محرك ملفات متاح "
+                          "(ثبّت vosk أو whisper.cpp في Termux)")
+            except Exception as e:
+                print("فشل فك الأمر الصوتي الوارد: {}".format(e))
         if not text:
             self._reply(400, {"ok": False, "error": "empty text"})
             return

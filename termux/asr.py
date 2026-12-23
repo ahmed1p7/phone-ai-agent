@@ -200,26 +200,30 @@ class VoskEngine(object):
             return False, "نموذج فوسك غير موجود في: {}".format(m)
         return True, ""
 
-    def transcribe(self, timeout=90, language=None, seconds=8):
+    def transcribe_file(self, wav_path, language=None):
+        """تفريغ ملف WAV كاملاً بفوسك (M3 — الأوامر المسجلة من التطبيق)"""
         cfg = asr_config()
-        wav = os.path.join(paths.DATA_DIR, "asr_vosk.wav")
-        if not record_wav(seconds, wav):
-            return ""
         try:
             import vosk
             import wave
-            import json as _json
-            wf = wave.open(wav, "rb")
+            wf = wave.open(wav_path, "rb")
             rec = vosk.KaldiRecognizer(vosk.Model(cfg.get("vosk_model")), wf.getframerate())
             while True:
                 data = wf.readframes(4000)
                 if not data:
                     break
                 rec.AcceptWaveform(data)
-            result = _json.loads(rec.FinalResult())
+            result = json.loads(rec.FinalResult())
             return (result.get("text", "") or "").strip()
         except Exception:
             return ""
+
+    def transcribe(self, timeout=90, language=None, seconds=8):
+        wav = os.path.join(paths.DATA_DIR, "asr_vosk.wav")
+        if not record_wav(seconds, wav):
+            return ""
+        try:
+            return self.transcribe_file(wav, language=language)
         finally:
             try:
                 os.remove(wav)
@@ -259,6 +263,22 @@ class WhisperEngine(object):
         if not m or not os.path.exists(m):
             return False, "نموذج whisper غير موجود في: {}".format(m)
         return True, ""
+
+    def transcribe_file(self, wav_path, language=None):
+        """تفريغ ملف WAV بـ whisper.cpp (M3 — الأوامر المسجلة؛ يدعم المزج عربي/إنجليزي)"""
+        cfg = asr_config()
+        binary = whisper_binary()
+        if not binary:
+            return ""
+        try:
+            lang = language or cfg.get("language") or "auto"
+            out = subprocess.run(
+                [binary, "-m", cfg.get("whisper_model"), "-f", wav_path, "-l", str(lang), "-np"],
+                capture_output=True, text=True, timeout=180,
+            )
+            return parse_whisper_output((out.stdout or "") + (out.stderr or ""))
+        except Exception:
+            return ""
 
     def transcribe(self, timeout=90, language=None, seconds=8):
         cfg = asr_config()
@@ -328,6 +348,27 @@ def resolve(name=None):
     else:
         why = "محرك غير معروف: {}".format(wanted)
     return None, why
+
+
+def transcribe_file(wav_path, language=None):
+    """
+    M3 — تفريغ ملف WAV كامل (الأوامر المسجلة من التطبيق):
+    أول محرك ملفات متاح (vosk ثم whisper) — محرك termux لا يفك ملفات.
+    يرجع (النص، اسم المحرك) أو ("", None) عند غياب المحركات.
+    """
+    for eng in engines():
+        if eng.name == "termux":
+            continue
+        ok, _why = eng.available()
+        if not ok:
+            continue
+        try:
+            text = eng.transcribe_file(wav_path, language=language)
+        except Exception:
+            text = ""
+        if text:
+            return text, eng.name
+    return "", None
 
 
 # ---------------- قياس المحركات (--asr-test) ----------------

@@ -135,6 +135,16 @@ def logs():
     return _get("/logs")
 
 
+def wake_status():
+    """M3 — حالة خدمة كلمة التنبيه في التطبيق (GET /wake): تشغيل، نموذج، مرات السماع…"""
+    return _get("/wake")
+
+
+def wake_control(action):
+    """M3 — تفعيل/إيقاف/معايرة كلمة التنبيه (POST /wake): action = enable|disable|calibrate"""
+    return _post("/wake", {"action": action})
+
+
 def do(action, args=None, timeout=TIMEOUT_POST):
     """
     تنفيذ إجراء واحد على الهاتف.

@@ -82,6 +82,11 @@ dependencies {
     // FileProvider (لمشاركة ملف التحديث مع مثبت الحزم) + تسجيل المستقبِلات
     implementation 'androidx.core:core-ktx:1.13.1'
 
-    // اختبارات الوحدة (JVM): بوابة الرمز 401/200 + بصمة SHA-256 (الوحدة 0)
+    // M3 — كشف كلمة التنبيه داخل التطبيق: Vosk (Apache-2.0، بلا حساب/مفتاح)
+    // (بدَل بورصبين يطلب حساب Picovoice و AccessKey — انظر README قسم كلمة التنبيه)
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+
+    // اختبارات الوحدة (JVM): بوابة الرمز 401/200 + بصمة SHA-256 (الوحدة 0) + صوت كلمة التنبيه (M3)
     testImplementation 'junit:junit:4.13.2'
 }
