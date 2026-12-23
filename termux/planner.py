@@ -15,6 +15,20 @@ import re
 from matcher import normalize
 from matcher.fuzzy import similarity
 
+# M6 — سقف المهام الفرعية في أمر مركب واحد
+MAX_SUBTASKS = 8
+
+# M6 — الإجراءات المعروفة ووسائطها المطلوبة (للتحقق من الخطة قبل التنفيذ)
+REQUIRED_ARGS = {
+    "open_app": ("app",),
+    "find_and_click": ("text",),
+    "type": ("text",),
+    "tap": ("x", "y"),
+    "swipe": ("x1", "y1", "x2", "y2"),
+    "scroll": (), "back": (), "home": (), "screenshot": (), "wait": (),
+    "long_click": ("x", "y"), "click_node": ("id",),
+}
+
 # أفعال الأمر → نوايا (M5 — خريطة أفعال ثنائية اللغة: عربي + إنجليزي + أوامر مزيج)
 _INTENTS = [
     ("open",     r"(?:افتح|فتح|شغل|شغّل|روح|روحي|launch|open|start)\s+(.+)"),
@@ -25,6 +39,49 @@ _INTENTS = [
     ("home",     r"(?:الرئيسية|الرئيسيه|الشاشة الرئيسية|home screen|home|ديباق)"),
     ("screenshot", r"(?:التقط صورة|التقط|لقطة|صورة|سكرينشوت|capture screen|take a screenshot|screenshot)"),
 ]
+
+
+def validate_plan(steps):
+    """
+    M6 — التحقق من الخطة (JSON مهيكل) قبل التنفيذ:
+    كل إجراء معروف ووسائطه المطلوبة موجودة والعدد داخل السقف.
+    يرجع (صالحة؟, قائمة الأخطاء) — بلا هاتف.
+    """
+    errors = []
+    if not steps:
+        errors.append("خطة فارغة")
+        return False, errors
+    if len(steps) > MAX_SUBTASKS:
+        errors.append("أكثر من {} مهمة فرعية في أمر واحد".format(MAX_SUBTASKS))
+    for i, s in enumerate(steps):
+        action = s.get("action")
+        if action not in REQUIRED_ARGS:
+            errors.append("خطوة {}: إجراء غير معروف: {}".format(i + 1, action))
+            continue
+        args = s.get("args") or {}
+        for req in REQUIRED_ARGS[action]:
+            if not args.get(req):
+                errors.append("خطوة {}: {} يحتاج {}".format(i + 1, action, req))
+    return (not errors), errors
+
+
+def clarify(task):
+    """
+    M6 — سؤال توضيحي عند نقص المعطيات في أمر حساس:
+    «أرسل رسالة» بلا مستلم → «إلى من؟» / «اتصل» بلا رقم أو اسم → «بمن؟»
+    يرجع السؤال أو None إن كان الأمر مكتملاً. دالة نقية.
+    """
+    n = normalize(task or "")
+    # رسالة بلا مستلم: نبحث عن «إلى/الى/ل/لـ/to + طرف» بعد التطبيع (إلى→الي،
+    # لـ→ل بعد حذف التطويل، واللم بداية كلمة حتى لا تطابق لام نهاية «أرسل»)
+    if re.search(r"(?:ارسل|ابعث|ابعت|ارسال|send|message)", n):
+        if not re.search(r"(?:الي\s+\S+|(?<!\S)ل\s+\S+|\bto\s+\S+)", n):
+            return "إلى من أرسل الرسالة؟"
+    # مكالمة بلا طرف: نبحث عن أي معطى بعد الفعل (اسم/رقم/بـX/إلى X/to X)
+    if re.search(r"(?:اتصل|كلم|call|dial)", n):
+        if not re.search(r"(?:اتصل|كلم|call|dial)\s+\S+", n):
+            return "بمن أتصل؟"
+    return None
 
 
 def _clean_value(value):

@@ -269,6 +269,15 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     print("المهمة: " + task)
     print("=" * 48)
 
+    # M6 — توضيح نقص المعطيات: «أرسل رسالة» بلا مستلم → نسأل ثم نكمل الأمر بالجواب
+    question = planner.clarify(task)
+    if question:
+        answered = _clarify_ask(question, task)
+        if not answered:
+            return {"success": False, "summary": "لم يكتمل التوضيح — أعد الأمر كاملاً"}
+        task = answered
+        print("المهمة بعد التوضيح: " + task)
+
     # (0) الفحص الأمني لنص الأمر
     decision, reason = security.check_command(task)
     if decision == "deny":
@@ -347,6 +356,12 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     t_b = time.time()
     steps = planner.plan(task, screen, apps_list)
     if steps:
+        # M6 — التحقق من الخطة (JSON مهيكل) قبل التنفيذ: إجراءات معروفة ووسائط كاملة
+        valid, errors = planner.validate_plan(steps)
+        if not valid:
+            print("(ب) الخطة غير صالحة قبل التنفيذ — " + "؛ ".join(errors[:3]))
+            steps = None
+    if steps:
         print("(ب) فهمت الأمر من شجرة العناصر — تنفيذ فوري بلا نموذج:")
         for s in steps:
             print("    → {} {}".format(s["action"], json.dumps(s.get("args", {}), ensure_ascii=False)))
@@ -366,6 +381,14 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
                     "steps": executed, "layer": "ب"}
         print("(ب) عجزت القواعد عن إتمام المهمة — ننتقل للطبقة (ج). " +
               "; ".join(failures[:2]))
+        # M6 — فشلت مهمة فرعية: «أكمل أم أوقف؟» قبل الانتقال للطبقات الأعلى
+        if failures:
+            keep_going = _ask_continue(failures, confirm_fn)
+            if not keep_going:
+                performance.log_run(task, "ب", ms_b, False, len(executed),
+                                    "أوقفها المستخدم بعد فشل خطوة")
+                return {"success": False, "summary": "أوقفتها بعد فشل خطوة: " + "; ".join(failures[:1])}
+            print("(ب) نواصل المحاولة بالطبقات الأعلى...")
     else:
         print("(ب) لم تفهم قواعد النص هذا الأمر — ننتقل للطبقة (ج).")
 
@@ -464,6 +487,39 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     print("  python train.py demo \"" + task + "\"")
     _record_failure(task)
     return {"success": False, "summary": "لم تنجح أي طبقة — علّمني المهمة", "steps": []}
+
+
+def _clarify_ask(question, task):
+    """M6 — سؤال توضيحي صوتي (أو نصي) ودمج الجواب في الأمر"""
+    print("توضيح: " + question)
+    voice.speak(question)
+    answer = ""
+    try:
+        answer = voice.listen_once(timeout=30) or ""
+    except Exception:
+        pass
+    if not answer:
+        try:
+            answer = input("الجواب: ").strip()
+        except Exception:
+            return None
+    if not answer:
+        return None
+    return task + " " + answer
+
+
+def _ask_continue(failures, confirm_fn=None):
+    """
+    M6 — فشلت مهمة فرعية: «أكمل أم أوقف؟»
+    يرجع True للمضي (نكمل بالطبقات الأعلى) و False للإيقاف.
+    """
+    question = "فشلت خطوة: {} — أكمل المحاولة أم أوقف المهمة؟".format(
+        (failures[0] if failures else "خطوة")[:60])
+    print(question)
+    voice.speak("فشلت خطوة من المهمة. أكمل أم أوقف؟")
+    if confirm_fn is not None:
+        return bool(confirm_fn(question))
+    return bool(security.confirm(question))
 
 
 def _resolve_open_apps(task, apps_list, confirm_fn=None):

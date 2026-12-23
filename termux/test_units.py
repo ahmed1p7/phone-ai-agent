@@ -626,6 +626,38 @@ steps = planner.parse_steps("open واتساب then click خالد")
 assert len(steps) == 2 and steps[0]["value"] == "واتساب" and steps[1]["value"] == "خالد", steps
 ok("الأوامر المختلطة عربي/إنجليزي (M5)", "فعل عربي + اسم لاتيني و العكس")
 
+# ٣٧) M6 — التحقق من الخطة قبل التنفيذ (JSON مهيكل صالح قبل أي إجراء)
+_good = [
+    {"action": "open_app", "args": {"app": "com.whatsapp"}},
+    {"action": "find_and_click", "args": {"text": "خالد"}},
+    {"action": "type", "args": {"text": "كيف حالك"}},
+]
+v, errs = planner.validate_plan(_good)
+assert v, errs
+_bad = [
+    {"action": "kill_everything", "args": {}},   # إجراء غير معروف
+    {"action": "tap", "args": {"x": 1}},          # tap بلا y
+    {"action": "type", "args": {}},                # type بلا text
+]
+v2, errs2 = planner.validate_plan(_bad)
+assert not v2 and len(errs2) >= 3, errs2
+v3, errs3 = planner.validate_plan([{"action": "back", "args": {}}] * (planner.MAX_SUBTASKS + 1))
+assert not v3
+v4, errs4 = planner.validate_plan([])
+assert not v4 and errs4 == ["خطة فارغة"]
+ok("التحقق من الخطة قبل التنفيذ (M6)", "إجراء معروف + وسائط كاملة + سقف المهام الفرعية")
+
+# ٣٨) M6 — التوضيح عند نقص المعطيات (بلا هاتف)
+assert planner.clarify("ارسل رسالة") is not None
+assert "من" in planner.clarify("ارسل رسالة")
+assert planner.clarify("ارسل رسالة الى خالد") is None
+assert planner.clarify("send a message to mom") is None
+assert planner.clarify("اتصل") is not None
+assert planner.clarify("اتصل بخالد") is None
+assert planner.clarify("كلم خالد") is None
+assert planner.clarify("افتح واتساب") is None
+ok("التوضيح عند نقص المعطيات (M6)", "رسالة بلا مستلم → «إلى من؟» + مكالمة بلا طرف → «بمن؟»")
+
 print()
 print("=" * 48)
 print("كل الاختبارات نجحت ({} اختباراً).".format(PASSED))
