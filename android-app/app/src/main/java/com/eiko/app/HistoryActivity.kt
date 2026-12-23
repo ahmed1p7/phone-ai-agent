@@ -1,6 +1,6 @@
 package com.eiko.app
 
-import android.app.Activity
+import androidx.appcompat.app.AppCompatActivity
 import android.os.Bundle
 import android.widget.TextView
 
@@ -9,7 +9,7 @@ import android.widget.TextView
  * (إجراءات، نتائج، أخطاء، حالات الخدمات) — تُقرأ من ذاكرة الخدمة مباشرة،
  * بلا أي كتابة ملف ولا خروج من الهاتف. التحديث عند كل فتح للشاشة.
  */
-class HistoryActivity : Activity() {
+class HistoryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

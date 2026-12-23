@@ -3,7 +3,7 @@
     <!-- Part 2 — English strings (Arabic remains the primary language in values/) -->
     <string name="app_name">Eiko</string>
     <string name="app_title">Eiko — your phone assistant</string>
-    <string name="app_desc">"Hand and eye": reads your screen's element tree, taps, types and opens apps, and receives commands from a Python agent in Termux over a local-only connection 127.0.0.1:8080. A screenshot is used only if the tree fails or you explicitly ask — the speed rule</string>
+    <string name="app_desc">"Hand and eye": reads your screen\'s element tree, taps, types and opens apps, and receives commands from a Python agent in Termux over a local-only connection 127.0.0.1:8080. A screenshot is used only if the tree fails or you explicitly ask — the speed rule</string>
 
     <string name="status_label">Status:</string>
     <string name="checking">Checking…</string>
@@ -23,7 +23,7 @@
     <string name="token_hint">Copy the token then run in Termux (once only):\npython eiko.py --pair-token &lt;token&gt;\nStored outside git in ~/eiko/secrets.json — without it the server rejects every request (401).</string>
     <string name="btn_copy_token">Copy pairing token</string>
     <string name="token_copied">Token copied — paste it in Termux</string>
-    <string name="token_mismatch">Server rejects the app's own token — clear app data and re-pair</string>
+    <string name="token_mismatch">Server rejects the app\'s own token — clear app data and re-pair</string>
 
     <string name="logs_label">Recent operations:</string>
     <string name="no_logs">No logs yet</string>

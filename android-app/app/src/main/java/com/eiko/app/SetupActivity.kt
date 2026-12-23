@@ -1,6 +1,6 @@
 package com.eiko.app
 
-import android.app.Activity
+import androidx.appcompat.app.AppCompatActivity
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -18,7 +18,7 @@ import android.widget.Toast
  * أو للشاشة المطلوبة — والمسح يتجدد عند كل رجوع لهذه الشاشة (onResume).
  * تفتح تلقائياً عند أول تشغيل، وتُغلق نهائياً بزر «إنهاء الإعداد».
  */
-class SetupActivity : Activity() {
+class SetupActivity : AppCompatActivity() {
 
     private lateinit var stepAccessibility: TextView
     private lateinit var stepNotifications: TextView

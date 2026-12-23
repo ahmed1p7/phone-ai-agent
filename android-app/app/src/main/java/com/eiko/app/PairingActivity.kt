@@ -1,6 +1,6 @@
 package com.eiko.app
 
-import android.app.Activity
+import androidx.appcompat.app.AppCompatActivity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,7 +14,7 @@ import android.widget.Toast
  * الرمز يظهر مقنّعاً افتراضياً (لا يظهر في لقطات الشاشة ولا لعيون الآخرين)،
  * نقرة واحدة تكشفه ثم نقرة أخرى تخفيه، وزر النسخ يحمله إلى Termux مباشرة.
  */
-class PairingActivity : Activity() {
+class PairingActivity : AppCompatActivity() {
 
     private var revealed = false
 

@@ -1,6 +1,6 @@
 package com.eiko.app
 
-import android.app.Activity
+import androidx.appcompat.app.AppCompatActivity
 import android.os.Bundle
 import android.widget.TextView
 import com.google.android.material.slider.Slider
@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
  * - إعدادات الوكيل (التأكيدات/المحروسة/الأسماء البديلة) تُوضَّح بأنها
  *   في termux/config.json — لا نكررها هنا حتى لا تنفصل الحقيقة عن الأمان.
  */
-class SettingsActivity : Activity() {
+class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
