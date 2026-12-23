@@ -35,5 +35,9 @@
     "المتصفح": "com.android.chrome",
     "الكاميرا": "com.sec.android.app.camera",
     "الساعة": "com.sec.android.app.clockpackage"
+  },
+
+  "user_aliases": {
+    "أمي": "0500000000"
   }
 }

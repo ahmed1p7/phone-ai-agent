@@ -671,6 +671,39 @@ cancel_mod.clear()
 assert cancel_mod.requested() is False
 ok("إلغاء الأمر بطلبه أو بالإشارة (M7A)", "«ألغ الأمر»/cancel + ملف إشارة يُفحص كل خطوة")
 
+# ٤٠) M7B — أسماء المستخدم البديلة (مع اتصال حروف الجر مثل «لأمي»)
+import context as context_mod
+_r1 = context_mod.resolve_aliases("ارسل رسالة لأمي", {"أمي": "0501234567"})
+assert "0501234567" in _r1 and "لأمي" not in _r1, _r1
+_r2 = context_mod.resolve_aliases("اتصل بأمي", {"أمي": "0501234567"})
+assert "0501234567" in _r2, _r2
+_r3 = context_mod.resolve_aliases("افتح واتساب", {"أمي": "0501234567"})
+assert _r3 == "افتح واتساب"                       # لا تغيير بلا الاسم
+_r4 = context_mod.resolve_aliases("ارسل رسالة لأمي", {})
+assert _r4 == "ارسل رسالة لأمي"                   # بلا أسماء → النص كما هو
+_r5 = context_mod.resolve_aliases("كلم امي الحين", {"امي": "050"})
+assert "050" in _r5 and "امي" not in _r5.split(), _r5
+ok("أسماء المستخدم البديلة (M7B)", "«لأمي» → «لـ0501234567» مع حفظ حرف الجر")
+
+# ٤١) M7B — سياق آخر ٥ أوامر + نسب نجاح الأوامر داخل التطبيقات
+context_mod.RECENT_PATH = os.path.join(TEST_DATA, "context.json")
+context_mod.APP_STATS_PATH = os.path.join(TEST_DATA, "app_stats.json")
+context_mod.clear()
+for i in range(7):
+    context_mod.record_command("أمر {}".format(i))
+_recent = context_mod.recent()
+assert len(_recent) == context_mod.MAX_RECENT == 5, len(_recent)
+assert _recent[-1]["text"] == "أمر 6"                     # الأحدث فقط (بلا القدمى)
+context_mod.finish_command("أمر 6", "تم", True)
+_last = context_mod.recent()[-1]
+assert _last["success"] is True and _last["summary"] == "تم"
+context_mod.record_app_run("com.whatsapp", True)
+context_mod.record_app_run("com.whatsapp", False)
+assert context_mod.app_success_rate("com.whatsapp") == 0.5
+assert context_mod.app_success_rate("com.none.app") is None
+assert context_mod.app_success_rate("") is None
+ok("سياق آخر ٥ أوامر + نسب نجاح التطبيقات (M7B)", "أمر جديد → تسجيل ثم نتيجة")
+
 print()
 print("=" * 48)
 print("كل الاختبارات نجحت ({} اختباراً).".format(PASSED))

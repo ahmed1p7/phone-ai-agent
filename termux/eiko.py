@@ -47,6 +47,7 @@ import time
 import asr
 import brain
 import cancel as cancel_mod
+import context as context_mod
 import daemon
 import executor
 import app_registry
@@ -305,6 +306,31 @@ def _llm_loop(task, think_fn, wants_image, verbose=False, confirm_fn=None, verif
 # ================= المهمة الكاملة — سلّم الطبقات =================
 
 def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
+    """
+    M7B — غلاف السياق حول المهمة: يفك الأسماء البديلة قبل التنفيذ، يسجل
+    النتيجة والملخص في آخر الأوامر (خمسة)، وحدّث نسبة نجاح التطبيق.
+    """
+    # M7B — أسماء المستخدم البديلة: «أمي» → الرقم/جهة الاتصال قبل أي فهم
+    aliases = security.CONFIG.get("user_aliases", {})
+    if aliases:
+        resolved = context_mod.resolve_aliases(task, aliases)
+        if resolved != task:
+            print("الأسماء البديلة: " + resolved)
+            task = resolved
+
+    # M7B — تسجيل الأمر في السياق (آخر ٥) قبل التنفيذ
+    context_mod.record_command(task, success=None)
+
+    result = _run_task(task, use_replay=use_replay, verbose=verbose, confirm_fn=confirm_fn)
+    try:
+        context_mod.finish_command(task, result.get("summary", ""), result.get("success"))
+        context_mod.record_app_run(phone.LAST_ACTIVE_PACKAGE, result.get("success"))
+    except Exception:
+        pass
+    return result
+
+
+def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     started = time.time()
     print()
     print("=" * 48)
@@ -935,7 +961,7 @@ def wake_calibrate():
 
 
 def apps_status_print():
-    """M4 — ملخص سجل التطبيقات"""
+    """M4 — ملخص سجل التطبيقات (M7B: مع نسب نجاح الأوامر داخلها)"""
     st = app_registry.summary()
     print("سجل التطبيقات (M4): {} تطبيقاً".format(st.get("total", 0)))
     for cat, n in (st.get("categories") or {}).items():
@@ -945,6 +971,16 @@ def apps_status_print():
         print("المحروسة (تأكيد إلزامي للفتح + لا لقطات/كتابة داخلها): " + "، ".join(prot))
     else:
         print("المحروسة: لا شيء (البنوك تُكتشف تلقائياً عند تحديث السجل)")
+    try:
+        stats = context_mod.app_stats()
+        if stats:
+            print("نسب نجاح الأوامر داخل التطبيقات:")
+            for pkg, s in sorted(stats.items(), key=lambda kv: -kv[1].get("runs", 0))[:5]:
+                runs = int(s.get("runs", 0)) or 1
+                ok = int(s.get("ok", 0))
+                print("  {}: {:.0%} من {} أمراً".format(pkg, ok / float(runs), runs))
+    except Exception:
+        pass
     try:
         from training import trajectory_db
         print("مسارات تحتاج مراجعة (تحديث تطبيق): {}".format(
