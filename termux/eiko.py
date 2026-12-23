@@ -423,6 +423,21 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     if filtered_apps is not None:
         apps_list = filtered_apps
 
+    # ============ M7C — قراءة الشاشة صوتاً (شجرة العناصر — بلا أي نموذج) ============
+    try:
+        _intents = planner.parse_steps(task)
+    except Exception:
+        _intents = []
+    if len(_intents) == 1 and _intents[0].get("intent") == "read_screen":
+        if security.is_protected(phone.LAST_ACTIVE_PACKAGE):
+            print("مرفوض أمنياً: لا أقرأ شاشة تطبيق محروس صوتاً.")
+            voice.speak("لا أقرأ شاشة التطبيقات المحروسة صوتاً.")
+            return {"success": False, "summary": "رفضت قراءة شاشة تطبيق محروس", "layer": "قراءة"}
+        summary = planner.summarize_screen(phone.screen())
+        print(summary)
+        voice.speak(summary)
+        return {"success": True, "summary": summary, "layer": "قراءة"}
+
     # ============ (ب) شجرة العناصر + بحث نصي — الهدف 50-200ms ============
     t_b = time.time()
     steps = planner.plan(task, screen, apps_list)

@@ -38,7 +38,40 @@ _INTENTS = [
     ("back",     r"(?:ارجع|ارجعي|رجوع|رجع|بروك|تراجع|back|go\s+back)"),
     ("home",     r"(?:الرئيسية|الرئيسيه|الشاشة الرئيسية|home screen|home|ديباق)"),
     ("screenshot", r"(?:التقط صورة|التقط|لقطة|صورة|سكرينشوت|capture screen|take a screenshot|screenshot)"),
+    # M7C — قراءة الشاشة صوتاً من شجرة العناصر
+    ("read_screen", r"(?:اقرا الشاشه|اقرا الشاشة|اقرأ الشاشة|اقرا لي الشاشه|اقرأ لي الشاشة|قرا الشاشه|وش مكتوب|شو مكتوب|read the screen|read screen|read this)"),
 ]
+
+
+def summarize_screen(screen, max_items=12):
+    """
+    M7C — ملخص منطوق من شجرة العناصر (دالة نقية):
+    أبرز النصوص الظاهرة + اسم التطبيق، وتنبيه عند وجود WebView/Canvas
+    (محتوى مرئي تقرؤه الطبقات البصرية أدق)، وتلخيص عند كثرة العناصر.
+    """
+    if not (screen or {}).get("ok"):
+        return "تعذر قراءة الشاشة الآن."
+    texts = []
+    visual = False
+    for node in screen.get("ui_tree", []) or screen.get("nodes", []):
+        t = str(node.get("text") or node.get("desc") or "").strip()
+        if t and t not in texts:
+            texts.append(t)
+        cls = str(node.get("cls", "")).lower()
+        if "webview" in cls or "canvas" in cls:
+            visual = True
+    app = screen.get("active_package") or screen.get("app") or ""
+    head = "أقرأ الشاشة" + (" في {}:".format(app) if app else ": ")
+    if not texts:
+        base = "لا نصوص مقروءة على الشاشة — ربما صورة أو لعبة تحتاج الرؤية."
+    else:
+        items = "، و".join(texts[:max_items])
+        extra = "" if len(texts) <= max_items else "، و{} عناصر أخرى".format(
+            len(texts) - max_items)
+        base = items + extra
+    if visual:
+        base += " (يوجد محتوى ويب/رسم — الرؤية تقرؤه أدق)"
+    return head + base
 
 
 def validate_plan(steps):

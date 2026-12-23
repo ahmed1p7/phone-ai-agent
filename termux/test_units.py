@@ -704,6 +704,24 @@ assert context_mod.app_success_rate("com.none.app") is None
 assert context_mod.app_success_rate("") is None
 ok("سياق آخر ٥ أوامر + نسب نجاح التطبيقات (M7B)", "أمر جديد → تسجيل ثم نتيجة")
 
+# ٤٢) M7C — قراءة الشاشة: نوايا القراءة + تلخيص الشجرة + كشف المحتوى المرئي
+assert planner.parse_steps("اقرا الشاشة")[0]["intent"] == "read_screen"
+assert planner.parse_steps("اقرأ الشاشة")[0]["intent"] == "read_screen"
+assert planner.parse_steps("read the screen")[0]["intent"] == "read_screen"
+assert planner.parse_steps("وش مكتوب")[0]["intent"] == "read_screen"
+_scr = {"ok": True, "active_package": "com.whatsapp",
+        "ui_tree": [{"text": "المحادثات"}, {"desc": "زر البحث"},
+                    {"text": "خالد: أهلاً"}, {"cls": "WebView"}]}
+_s = planner.summarize_screen(_scr)
+assert "المحادثات" in _s and "خالد" in _s and "com.whatsapp" in _s, _s
+assert "محتوى ويب" in _s                                   # كشف WebView → إشارة الرؤية
+assert "عناصر أخرى" not in _s                              # ثلاثة نصوص فقط
+assert "لا نصوص مقروءة" in planner.summarize_screen({"ok": True, "ui_tree": []})
+assert "تعذر" in planner.summarize_screen({"ok": False})
+_many = {"ok": True, "ui_tree": [{"text": "نص {}".format(i)} for i in range(20)]}
+assert "عناصر أخرى" in planner.summarize_screen(_many, max_items=10)
+ok("قراءة الشاشة صوتاً (M7C)", "شجرة العناصر → ملخص منطوق + كشف محتوى مرئي")
+
 print()
 print("=" * 48)
 print("كل الاختبارات نجحت ({} اختباراً).".format(PASSED))
