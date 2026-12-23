@@ -25,6 +25,10 @@
     <!-- تثبيت تحديث التطبيق (بعد تنزيل ملف APK) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- الجزء 4 — جهات الاتصال لأوامر واتساب («ابعت لأمي»):
+         تُطلب من المستخدم صراحة في الواجهة ولا تُقرأ إلا عبر الخادم المحلي المقترن -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
     <!-- اسمح بالاتصال غير المشفر مع 127.0.0.1 فقط (فحص الحالة من الشاشة الرئيسية)
          أندرويد يمنع HTTP غير المشفر افتراضياً — هذا الملف يفتحه للـ loopback حصراً -->
     <application

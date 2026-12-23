@@ -39,6 +39,7 @@ import paths
 import asr
 import app_registry
 import daemon
+import whatsapp
 
 PASSED = 0
 
@@ -856,6 +857,210 @@ finally:
     phone.BASE = _old_base
     _slow_srv.shutdown()
 ok("مهلة الاتصال خطأ مفهوم (الجزء 3)", "TimeoutError → قاموس خطأ بدل انهيار run_task")
+
+# ٥٠) الجزء 4 — تصنيف أوامر واتساب (عربي/إنجليزي/مزيج) وتفكيك الإرسال
+assert whatsapp.classify("ابعت لأمي على واتساب: أنا بالطريق")[0] == "send_whatsapp"
+assert whatsapp.classify("send WhatsApp to Ali: I'm late")[0] == "send_whatsapp"
+assert whatsapp.classify("ارسل في واتساب لسارة: مساء الخير")[0] == "send_whatsapp"
+assert whatsapp.classify("افتح محادثة خالد")[0] == "open_whatsapp_chat"
+assert "خالد" in whatsapp.classify("افتح محادثة خالد")[1]
+assert whatsapp.classify("open chat with Khaled")[0] == "open_whatsapp_chat"
+assert whatsapp.classify("اقرأ آخر رسالة من أمي")[0] == "read_whatsapp"
+assert "أمي" in whatsapp.classify("اقرأ آخر رسالة من أمي")[1]
+assert whatsapp.classify("read last message from Ali")[0] == "read_whatsapp"
+assert whatsapp.classify("افتح واتساب")[0] is None          # فتح عادي ليس مهارة واتساب
+assert whatsapp.classify("افتح الكاميرا")[0] is None
+assert whatsapp.classify("اضغط تسجيل الدخول")[0] is None
+assert whatsapp.classify("")[0] is None
+# تفكيك الإرسال: مستلم + رسالة (صيغة النقطتين ثم العربية ثم الإنجليزية)
+c, m = whatsapp.parse_send("ابعت لأمي على واتساب: أنا بالطريق")
+assert c == "أمي" and m == "أنا بالطريق", (c, m)
+c, m = whatsapp.parse_send("send WhatsApp to Ali: I'm late")
+assert c == "Ali" and m == "I'm late", (c, m)
+c, m = whatsapp.parse_send("ابعت لأمي أنا بالطريق")
+assert c == "أمي" and "بالطريق" in m, (c, m)
+c, m = whatsapp.parse_send("ابعت لأمي على واتساب")
+assert c == "أمي" and m is None, (c, m)
+c, m = whatsapp.parse_send("ابعت لسلعة على واتساب: وصلت؟")  # «ل» وسط كلمة لا تختطف
+assert c == "سلعة" and m == "وصلت؟", (c, m)
+# أمر مركب: كل جزء يصنف على حدة
+chunks = whatsapp.split_chunks("افتح واتساب ثم ابعت لعلي على واتساب: متأخر")
+assert len(chunks) == 2, chunks
+assert whatsapp.classify(chunks[0])[0] is None
+assert whatsapp.classify(chunks[1])[0] == "send_whatsapp"
+ok("تصنيف وتفكيك أوامر واتساب (الجزء 4)", "عربي/إنجليزي/مزيج + مركب + بلا رسالة")
+
+# ٥١) الجزء 4 — مطابقة المستلم (تطبيع عربي/رقم/غموض) واختيار التطبيق
+_contacts = [
+    {"name": "أمي", "number": "+966 50 123 4567"},
+    {"name": "Khaled Ali", "number": "0555000111"},
+    {"name": "خالد عمار", "number": "0555000222"},
+    {"name": "خالد سالم", "number": "0555000333"},
+]
+best, close = whatsapp.match_contact("أمي", _contacts)
+assert best is not None and best["number"].endswith("4567") and len(close) == 1
+best, close = whatsapp.match_contact("خالد", _contacts)     # ثلاثة خالدات → غموض
+assert best is None and len(close) >= 2, (best, close)
+best, close = whatsapp.match_contact("555000111", _contacts)   # رقم مباشر
+assert best is not None and best["name"] == "Khaled Ali", best
+best, close = whatsapp.match_contact("خالد سالم", _contacts)
+assert best is not None and best["number"] == "0555000333"
+best, close = whatsapp.match_contact("شخص غريب تماما", _contacts)
+assert best is None and close == []
+assert whatsapp.match_contact("أمي", []) == (None, [])
+assert whatsapp.match_contact("", _contacts) == (None, [])
+assert whatsapp.digits_only("+966 50-123/4567") == "966501234567"
+assert whatsapp.is_valid_number("+966501234567") is True
+assert whatsapp.is_valid_number("12") is False
+# اختيار التطبيق: العادي فقط / الاثنان مع تفضيل / الاثنان بلا تفضيل → سؤال
+pkg, found, ask = whatsapp.resolve_app([{"package": "com.whatsapp"}])
+assert pkg == "com.whatsapp" and ask is False
+pkg, found, ask = whatsapp.resolve_app(
+    [{"package": "com.whatsapp"}, {"package": "com.whatsapp.w4b"}], "business")
+assert pkg == "com.whatsapp.w4b" and ask is False
+pkg, found, ask = whatsapp.resolve_app(
+    [{"package": "com.whatsapp"}, {"package": "com.whatsapp.w4b"}], None)
+assert ask is True
+pkg, found, ask = whatsapp.resolve_app([{"package": "com.other.app"}])
+assert pkg is None and found == []
+ok("مطابقة المستلم واختيار التطبيق (الجزء 4)", "غموض → قائمة مرشحين للسؤال + business/regular")
+
+# ٥٢) الجزء 4 — حدود الإرسال (دقيقة/ساعة منزلقة — لا جماعي ولا بث)
+rl = whatsapp.RateLimiter(max_per_minute=2, max_per_hour=10)
+t0 = 100000.0
+assert rl.allow(t0) is True
+assert rl.allow(t0 + 5) is True
+assert rl.allow(t0 + 10) is False          # ثالثة في الدقيقة مرفوضة
+assert rl.allow(t0 + 61) is True           # نافذة الدقيقة انقضت
+rl2 = whatsapp.RateLimiter(max_per_minute=5, max_per_hour=2)
+for _ in range(2):
+    assert rl2.allow(t0) is True
+assert rl2.allow(t0 + 120) is False        # حد الساعة وصل قبل الدقيقة
+assert rl2.remaining(t0) == 0
+ok("حدود الإرسال (الجزء 4)", "2/دقيقة و10/ساعة افتراضياً — نافذة منزلقة")
+
+# ٥٣) الجزء 4 — رابط wa.me + نص التأكيد + زر الإرسال في شجرة وهمية + تلخيص القراءة
+url = whatsapp.build_wa_me_url("+966 50-123/4567", "أنا بالطريق")
+assert url is not None and url.startswith("https://wa.me/966501234567?text="), url
+assert "%D8%A3" in url or "%D8" in url                     # النص معياري percent-encoding
+assert whatsapp.build_wa_me_url(None) is None
+assert whatsapp.build_wa_me_url("12") is None
+_q = whatsapp.confirmation_text("أمي", "أنا بالطريق")
+assert "أمي" in _q and "أنا بالطريق" in _q and "نعم" in _q  # المستلم والنص حرفياً ثم نعم/لا
+# شجرة واجهة وهمية: المعرّف أولاً ثم الوصف ثم النص (عربي/إنجليزي/إيطالي)
+_tree = [
+    {"res": "conversation_entry_send", "clickable": True},
+    {"desc": "إرسال", "clickable": True},
+    {"text": "Send"},
+]
+_btn = whatsapp.send_button_candidates(_tree)
+assert _btn.get("res") == "conversation_entry_send", _btn
+_btn = whatsapp.send_button_candidates([{"desc": "Invia"}, {"text": "send"}])
+assert _btn is not None and _btn.get("desc") == "Invia"
+_btn = whatsapp.send_button_candidates([{"desc": "إرسال"}, {"text": "إرسال"}])
+assert _btn is not None and _btn.get("desc") == "إرسال"
+assert whatsapp.send_button_candidates([{"text": "رسالة طويلة ليست زر إرسال إطلاقاً"}]) is None
+assert whatsapp.send_button_candidates([]) is None
+assert whatsapp.summarize_read(["رسالة أولى", "رسالة ثانية"], "أمي").startswith("آخر رسائل أمي")
+assert "محروس" in whatsapp.summarize_read(["س"], "أمي", is_protected=True)
+assert "لا رسائل" in whatsapp.summarize_read([])
+_notes = [{"package": "com.whatsapp", "title": "أمي", "text": "وصلتي السلام"},
+          {"package": "com.whatsapp.w4b", "title": "علي", "text": "تمام"},
+          {"package": "com.instagram.android", "title": "غير ذي صلة", "text": "x"}]
+_found = whatsapp.message_from_notifications(_notes, contact_query="أمي")
+assert len(_found) == 1 and _found[0]["text"] == "وصلتي السلام", _found
+assert len(whatsapp.message_from_notifications(_notes)) == 2
+assert whatsapp.message_from_notifications([]) == []
+# السجل: المستلم والوقت والنتيجة — نص الرسالة لا يُكتب أبداً
+_log = os.path.join(TEST_DATA, "wa_sends.log")
+whatsapp.log_send(_log, "أمي", True, "com.whatsapp")
+with open(_log, "r", encoding="utf-8") as f:
+    _line = f.read()
+assert "أمي" in _line and "com.whatsapp" in _line
+ok("روابط وتأكيد وأزرار وسجل (الجزء 4)", "wa.me معياري + اختيار المعرّف أولاً + سجل بلا محتوى")
+
+# ٥٤) الجزء 4 — مسار الإرسال الكامل بهاتف وهمي: نجاح/رفض/غموض/حد/فشل آمن
+class _FakeWaPhone(object):
+    """هاتف وهمي: يسجل الإجراءات ويرد بشجرة واتساب وهمية"""
+    def __init__(self, contacts=None, chat_messages=None, send_ok=True):
+        self.calls = []
+        self._contacts = contacts or [{"name": "أمي", "number": "+966501234567"}]
+        self._chat = chat_messages
+        self._send_ok = send_ok
+    def apps(self):
+        return {"ok": True, "apps": [{"app": "واتساب", "package": "com.whatsapp"}]}
+    def contacts(self):
+        return list(self._contacts)
+    def do(self, action, args=None, timeout=None):
+        self.calls.append((action, dict(args or {})))
+        if action == "wa_press_send" and not self._send_ok:
+            return {"ok": False, "error": "لم أجد زر الإرسال"}
+        if action == "read_chat":
+            return {"ok": True, "package": "com.whatsapp",
+                    "messages": self._chat or [], "count": len(self._chat or [])}
+        return {"ok": True, "detail": action}
+
+_asked = []
+def _yes(q):
+    _asked.append(q)
+    return True
+
+whatsapp.reset_rate_limiter()
+security.CONFIG["whatsapp"] = {"default_app": "regular", "max_per_minute": 3, "max_per_hour": 10}
+_fp = _FakeWaPhone(chat_messages=["أنا بالطريق"])
+_res = whatsapp.handle("ابعت لأمي على واتساب: أنا بالطريق", phone=_fp, confirm_fn=_yes)
+assert _res.get("success") is True, _res
+# التأكيد قرأ المستلم والرسالة حرفياً
+assert any("أمي" in q and "أنا بالطريق" in q for q in _asked), _asked
+# المسار أ: رابط wa.me الرسمي ثم زر الإرسال ثم تحقق
+_actions = [a for a, _ in _fp.calls]
+assert "open_url" in _actions and "wa_press_send" in _actions, _fp.calls
+_url_used = dict(_fp.calls[_actions.index("open_url")][1]).get("url", "")
+assert _url_used.startswith("https://wa.me/966501234567?text="), _url_used
+# رفض المستخدم = لا ضغطة إرسال ولا رابط
+_fp2 = _FakeWaPhone()
+_res2 = whatsapp.handle("ابعت لأمي على واتساب: أنا بالطريق", phone=_fp2, confirm_fn=lambda q: False)
+assert _res2.get("success") is False
+assert "wa_press_send" not in [a for a, _ in _fp2.calls], _fp2.calls
+# غموض الاسم → سؤال «أيهما تقصد؟» ثم إرسال للمناسب
+_fp3 = _FakeWaPhone(contacts=[
+    {"name": "خالد عمار", "number": "0555000222"},
+    {"name": "خالد سالم", "number": "0555000333"}], chat_messages=["هلا"])
+_asked3 = []
+_res3 = whatsapp.handle("ابعت لخالد على واتساب: هلا", phone=_fp3,
+                        confirm_fn=lambda q: (_asked3.append(q) or True))
+assert any("أيهما" in q for q in _asked3), _asked3
+assert _res3.get("success") is True, _res3
+# فشل آمن: زر الإرسال غير موجود → نجاح False ورسالة واضحة ولا ادعاء إرسال
+_fp4 = _FakeWaPhone(send_ok=False)
+_res4 = whatsapp.handle("ابعت لأمي على واتساب: تجربة", phone=_fp4, confirm_fn=lambda q: True)
+assert _res4.get("success") is False and "لم أضغط" in _res4.get("summary", ""), _res4
+# حد الإرسال: الرسالة الثانية في نفس الدقيقة تُمنع
+whatsapp.reset_rate_limiter()
+security.CONFIG["whatsapp"] = {"default_app": "regular", "max_per_minute": 1, "max_per_hour": 10}
+_fp5 = _FakeWaPhone(chat_messages=["رسالة أولى"])
+_r1 = whatsapp.handle("ابعت لأمي على واتساب: رسالة أولى", phone=_fp5, confirm_fn=lambda q: True)
+_r2 = whatsapp.handle("ابعت لأمي على واتساب: رسالة ثانية", phone=_fp5, confirm_fn=lambda q: True)
+assert _r1.get("success") is True and "حد الإرسال" in _r2.get("summary", ""), (_r1, _r2)
+assert "wa_press_send" not in [a for a, _ in _fp5.calls[3:]], "الثانية يجب أن تُمنع قبل الإرسال"
+whatsapp.reset_rate_limiter()
+security.CONFIG["whatsapp"] = {"default_app": "regular", "max_per_minute": 3, "max_per_hour": 10}
+# قراءة رسالة من الإشعارات باسم شخص
+class _FakeReadPhone(object):
+    def apps(self):
+        return {"ok": True, "apps": [{"app": "واتساب", "package": "com.whatsapp"}]}
+    def notifications(self, limit=30):
+        return {"ok": True, "notifications": [
+            {"package": "com.whatsapp", "title": "أمي", "text": "وصلتي السلام"}]}
+    def do(self, action, args=None, timeout=None):
+        return {"ok": False}
+_res6 = whatsapp.handle("اقرأ آخر رسالة من أمي", phone=_FakeReadPhone(), confirm_fn=None)
+assert _res6.get("success") is True and "وصلتي" in _res6.get("summary", ""), _res6
+# قراءة داخل تطبيق محروس → رفض صوتي
+_res7 = whatsapp.handle("اقرأ آخر رسالة من أمي", phone=_FakeReadPhone(),
+                        confirm_fn=None, is_protected_fn=lambda p: True)
+assert "محروس" in _res7.get("summary", ""), _res7
+ok("مسار الإرسال الكامل بهاتف وهمي (الجزء 4)", "تأكيد حرفي + رابط رسمي + رفض/غموض/حد/فشل آمن")
 
 print()
 print("=" * 48)

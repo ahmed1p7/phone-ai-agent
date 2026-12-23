@@ -61,6 +61,7 @@ import planner
 import secrets_store
 import security
 import voice
+import whatsapp
 import paths
 
 
@@ -457,6 +458,25 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
         print(answer)
         voice.speak(answer)
         return {"success": True, "summary": answer, "layer": "إشعارات"}
+
+    # ============ الجزء 4 — مهارة واتساب (إرسال/فتح/قراءة — تأكيد إلزامي) ============
+    # أمر إرسال: حدود إرسال → مطابقة المستلم (سؤال عند الغموض) → قراءة النص
+    # حرفياً في التأكيد → رابط wa.me الرسمي → زر الإرسال متعدد اللغات → تحقق.
+    try:
+        t_wa = time.time()
+        wa_result = whatsapp.handle(task, phone=phone, confirm_fn=confirm_fn,
+                                    is_protected_fn=security.is_protected, verbose=verbose)
+        if wa_result is not None:
+            ms_wa = (time.time() - t_wa) * 1000
+            performance.log_run(task, "واتساب", ms_wa, wa_result.get("success", False),
+                                1, "مهارة واتساب")
+            print(wa_result.get("summary", ""))
+            voice.speak(wa_result.get("summary", ""))
+            return wa_result
+    except Exception as e:
+        print("مهارة واتساب: خطأ غير متوقع: {}".format(e))
+        voice.speak("تعذر تنفيذ أمر واتساب.")
+        return {"success": False, "summary": "خطأ في مهارة واتساب", "layer": "واتساب"}
 
     # ============ (ب) شجرة العناصر + بحث نصي — الهدف 50-200ms ============
     t_b = time.time()

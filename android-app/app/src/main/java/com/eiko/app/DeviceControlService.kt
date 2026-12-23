@@ -296,11 +296,164 @@ class DeviceControlService : AccessibilityService() {
                 "wait" -> actWait(args)
                 "find_and_click" -> actFindAndClick(args)
                 "click_node" -> actClickNode(args)
+                // الجزء 4 — واتساب: فتح رابط موثوق (wa.me) + زر الإرسال متعدد اللغات + قراءة المحادثة
+                "open_url" -> actOpenUrl(args)
+                "wa_press_send" -> actWaPressSend(args)
+                "read_chat" -> actReadChat(args)
                 else -> err("إجراء غير معروف: $action")
             }
         } catch (e: Exception) {
             err("خطأ أثناء التنفيذ: ${e.message}")
         }
+    }
+
+    /**
+     * الجزء 4 — فتح رابط (روابط واتساب wa.me أساساً):
+     * أنواع مسموحة فقط — https/http و whatsapp — يمنع أي مخطط آخر
+     * (intent:// أو مخططات تطبيقات أخرى) من أن يقفز عبر قناة التحكم.
+     */
+    private fun actOpenUrl(args: JSONObject): JSONObject {
+        val url = args.optString("url", "").trim()
+        if (url.isEmpty()) return err("open_url يحتاج url")
+        val lower = url.lowercase(Locale.US)
+        val allowed = lower.startsWith("https://") || lower.startsWith("http://") ||
+                lower.startsWith("whatsapp://")
+        if (!allowed) return err("مخطط الرابط غير مسموح — فقط https/http/whatsapp")
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            Thread.sleep(600)
+            okRes("فتح الرابط: $url")
+        } catch (e: Exception) {
+            err("تعذر فتح الرابط: ${e.message}")
+        }
+    }
+
+    /**
+     * الجزء 4 — الضغط على زر الإرسال في واتساب دون الاعتماد على لغة واحدة
+     * أو معرّف هش: المباراة بالترتيب — معرّف المورد (res يحتوي "send") ثم
+     * وصف المحتوى ثم النص (من قائمة اللغات التي يرسلها الوكيل: عربي/إنجليزي/إيطالي).
+     * بعد الضغط نتحقق أن الشاشة تغيّرت — لو تغيّرت الواجهة في تحديث واتساب القادم
+     * يفشل الأمر بأمان برسالة واضحة (ولا يرسل شيئاً بالخطأ).
+     */
+    private fun actWaPressSend(args: JSONObject): JSONObject {
+        val texts = mutableListOf<String>()
+        val textsArr = args.optJSONArray("texts")
+        if (textsArr != null) {
+            for (i in 0 until textsArr.length()) textsArr.optString(i, "")?.let { if (it.isNotEmpty()) texts.add(it) }
+        }
+        val resHint = args.optString("res", "send")
+        val beforePackage = currentPackage
+
+        val rect = onMain(4000) {
+            val root = rootInActiveWindow ?: lastRoot ?: return@onMain null
+            var hitByRes: Rect? = null
+            var hitByDesc: Rect? = null
+            var hitByText: Rect? = null
+            fun visit(node: AccessibilityNodeInfo) {
+                try {
+                    val res = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+                    val desc = node.contentDescription?.toString() ?: ""
+                    val text = node.text?.toString() ?: ""
+                    if (res.equals(resHint, ignoreCase = true) ||
+                        res.lowercase(Locale.US).contains(resHint.lowercase(Locale.US))) {
+                        if (node.isVisibleToUser) {
+                            val r = Rect()
+                            node.getBoundsInScreen(r)
+                            if (hitByRes == null) hitByRes = r
+                        }
+                    }
+                    if (desc.isNotEmpty() && texts.any {
+                            normalizeArabic(it).equals(normalizeArabic(desc), ignoreCase = true)
+                        }) {
+                        val r = Rect()
+                        node.getBoundsInScreen(r)
+                        if (hitByDesc == null) hitByDesc = r
+                    }
+                    if (text.isNotEmpty() && text.length <= 20 && texts.any {
+                            normalizeArabic(it).equals(normalizeArabic(text), ignoreCase = true)
+                        }) {
+                        val r = Rect()
+                        node.getBoundsInScreen(r)
+                        if (hitByText == null) hitByText = r
+                    }
+                } catch (_: Exception) {}
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { visit(it) }
+                }
+            }
+            visit(root)
+            hitByRes ?: hitByDesc ?: hitByText
+        }
+
+        if (rect == null) {
+            return err("لم أجد زر الإرسال — ربما الرسالة لم تُكتب بعد أو تغيّرت واجهة واتساب " +
+                    "(قابلة لإعادة التعلم: أعد قراءة الشجرة وابحث عن الزر يدوياً)")
+        }
+        val ok = gestureSync(clickGesture(rect.centerX().toFloat(), rect.centerY().toFloat(), 60))
+        if (!ok) return err("فشل النقر على زر الإرسال")
+        // تحقق بعد الإجراء: هل واتساب ما زال في المقدمة؟ (الشاشة نفسها أو شاشة المحادثة)
+        val after = onMain(2000) { currentPackage }
+        if (after != null && beforePackage.isNotEmpty() &&
+            !after.startsWith(beforePackage.substringBefore('.'))) {
+            return err("بعد الضغط خرجنا من واتساب — أُلغي الإرسال احتياطاً")
+        }
+        return okRes("ضغطت زر الإرسال (${rect.centerX()},${rect.centerY()})")
+    }
+
+    /**
+     * الجزء 4 — قراءة المحادثة المفتوحة من شجرة العناصر:
+     * عقد نصية غير قابلة للكتابة (الإدخال مستبعد) مرتبة من الأسفل (الأحدث) للأعلى.
+     * limit افتراضي 5 رسائل — يعمل على أي لغة ولا يعتمد على معرّفات واتساب.
+     */
+    private fun actReadChat(args: JSONObject): JSONObject {
+        val limit = args.optInt("limit", 5).coerceIn(1, 20)
+        val nodes = onMain(4000) {
+            val root = rootInActiveWindow ?: lastRoot ?: return@onMain emptyList<Pair<String, Int>>()
+            val found = mutableListOf<Pair<String, Int>>()
+            fun visit(node: AccessibilityNodeInfo) {
+                try {
+                    if (node.isVisibleToUser && !node.isEditable && !node.isPassword) {
+                        val text = node.text?.toString() ?: ""
+                        val desc = node.contentDescription?.toString() ?: ""
+                        // نص الرسائل الفعلي — نستبعد الأوصاف القصيرة لأزرار (أيقونات)
+                        if (text.length >= 2) {
+                            val r = Rect()
+                            node.getBoundsInScreen(r)
+                            found.add(text.take(200) to r.centerY())
+                        } else if (desc.length >= 8) {
+                            // وصف طويل قد يكون رسالة صوتية/وسائط — نحتفظ به بترتيبه
+                            val r = Rect()
+                            node.getBoundsInScreen(r)
+                            found.add("[وسائط] " + desc.take(160) to r.centerY())
+                        }
+                    }
+                } catch (_: Exception) {}
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { visit(it) }
+                }
+            }
+            visit(root)
+            found
+        } ?: emptyList()
+
+        // الترتيب عمودياً — الأحدث أسفل الشاشة (نفس نص أطول سطر لا نكرره)
+        val sorted = nodes.sortedByDescending { it.second }
+        val messages = mutableListOf<String>()
+        for ((text, _) in sorted) {
+            if (messages.none { normalizeArabic(it) == normalizeArabic(text) }) {
+                messages.add(text)
+                if (messages.size >= limit) break
+            }
+        }
+        val arr = JSONArray()
+        for (m in messages) arr.put(m)
+        return JSONObject()
+            .put("ok", true)
+            .put("package", currentPackage)
+            .put("messages", arr)
+            .put("count", arr.length())
     }
 
     private fun actTap(args: JSONObject): JSONObject {

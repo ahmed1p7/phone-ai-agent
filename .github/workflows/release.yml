@@ -59,12 +59,30 @@ jobs:
 
       # ============ بوابة 1: اختبارات الوحدة ============
       # تنفّذ قبل أي شيء آخر — فشلها = لا بناء ولا نشر.
-      - name: اختبارات الوحدة (بوابة الرمز + بصمة SHA-256 + الصوت النقي)
+      # Maven Central قد يعيد HTTP 429 مؤقتاً (حد مشترك لعناوين GitHub)
+      # وأفشل تشغيلاً سابقاً — نعيد المحاولة فقط عند 429 (فشل اختبار حقيقي
+      # يفشل فوراً ولا يعاد أبداً — بوابة الاختبارات صادقة).
+      - name: اختبارات الوحدة (بوابة الرمز + بصمة SHA-256 + الصوت النقي) — مع إعادة محاولة Maven
         run: |
           set -e
           cd android-app
-          ./gradlew :app:testReleaseUnitTest --stacktrace
-          echo "نجحت اختبارات الوحدة: بوابة الرمز (401/200) + بصمة SHA-256 + الصوت النقي"
+          ATTEMPT=1
+          LOG=/tmp/gradle_tests.log
+          while true; do
+            if ./gradlew :app:testReleaseUnitTest --stacktrace 2>&1 | tee "$LOG"; then
+              echo "نجحت اختبارات الوحدة: بوابة الرمز (401/200) + بصمة SHA-256 + الصوت النقي"
+              break
+            fi
+            if grep -qiE "status code 429|too many requests" "$LOG" && [ "$ATTEMPT" -lt 5 ]; then
+              ATTEMPT=$((ATTEMPT + 1))
+              DELAY=$((ATTEMPT * 30))
+              echo "::warning::HTTP 429 من Maven (محاولة $((ATTEMPT - 1))) — إعادة المحاولة $ATTEMPT/5 بعد ${DELAY} ثانية"
+              sleep "$DELAY"
+            else
+              echo "::error::فشلت اختبارات الوحدة — ليس 429 أو استُنفدت المحاولات (لا نشر)"
+              exit 1
+            fi
+          done
 
       # ============ رقم الإصدار: أساس + رقم التشغيل ============
       # versionCode يتزايد كل إصدار بلا أي رفع يدوي (run number رتيب التصاعد).
@@ -104,10 +122,9 @@ jobs:
             echo "لا يوجد EIKO_KEYSTORE_BASE64 في الأسرار — سيبنى إصدار غير موقّع (فحص ترجمة فقط، بلا نشر)"
           fi
 
-      # ============ البناء مع إعادة محاولة ============
-      # Maven Central قد يعيد HTTP 429 مؤقتاً وأفشل تشغيلاً سابقاً —
-      # نعيد المحاولة حتى 3 مرات بانتظار قصير قبل الاستسلام.
-      - name: بناء APK (مع إعادة محاولة عند أخطاء Maven المؤقتة)
+      # ============ البناء مع إعادة محاولة ذكية ============
+      # إعادة المحاولة فقط عند 429/حد طلبات Maven — أي فشل آخر يفشل فوراً.
+      - name: بناء APK (إعادة محاولة عند 429 من Maven فقط)
         env:
           EIKO_KEYSTORE_FILE: ${{ github.workspace }}/android-app/keystore/eiko-release.jks
           EIKO_KEYSTORE_PASSWORD: ${{ secrets.EIKO_KEYSTORE_PASSWORD }}
@@ -116,14 +133,21 @@ jobs:
         run: |
           cd android-app
           ATTEMPT=1
-          until ./gradlew assembleRelease -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }} --stacktrace; do
-            if [ "$ATTEMPT" -ge 3 ]; then
-              echo "::error::فشل البناء بعد 3 محاولات"
+          LOG=/tmp/gradle_build.log
+          while true; do
+            if ./gradlew assembleRelease -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }} --stacktrace 2>&1 | tee "$LOG"; then
+              echo "نجح البناء (المحاولة $ATTEMPT)"
+              break
+            fi
+            if grep -qiE "status code 429|too many requests" "$LOG" && [ "$ATTEMPT" -lt 5 ]; then
+              ATTEMPT=$((ATTEMPT + 1))
+              DELAY=$((ATTEMPT * 30))
+              echo "::warning::HTTP 429 من Maven (محاولة $((ATTEMPT - 1))) — إعادة المحاولة $ATTEMPT/5 بعد ${DELAY} ثانية"
+              sleep "$DELAY"
+            else
+              echo "::error::فشل البناء — ليس 429 أو استُنفدت المحاولات"
               exit 1
             fi
-            ATTEMPT=$((ATTEMPT + 1))
-            echo "محاولة بناء فاشلة — إعادة المحاولة $ATTEMPT/3 (مثلاً HTTP 429 من Maven) بعد 20 ثانية..."
-            sleep 20
           done
           ls -la app/build/outputs/apk/release/
 

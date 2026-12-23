@@ -30,6 +30,8 @@
 
   "apps_aliases": {
     "واتس": "com.whatsapp",
+    "واتساب": "com.whatsapp",
+    "واتساب بيزنس": "com.whatsapp.w4b",
     "انستا": "com.instagram.android",
     "يوتيوب": "com.google.android.youtube",
     "المتصفح": "com.android.chrome",
@@ -39,5 +41,11 @@
 
   "user_aliases": {
     "أمي": "0500000000"
+  },
+
+  "whatsapp": {
+    "default_app": "ask",
+    "max_per_minute": 3,
+    "max_per_hour": 10
   }
 }

@@ -111,6 +111,12 @@ class MainActivity : AppCompatActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
+        // الجزء 4 — صلاحية جهات الاتصال لأوامر واتساب («ابعت لأمي على واتساب»)
+        // تُطلب مرة واحدة عند الفتح — الرفض لا يوقف أي شيء آخر (القراءة تبقى ممكنة من Termux)
+        if (!ContactsProvider.hasPermission(this)) {
+            requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+        }
+
         // الجزء 2 — أول تشغيل: دليل الإعداد خطوة بخطوة مباشرة
         val prefs = getSharedPreferences("eiko_prefs", MODE_PRIVATE)
         if (!prefs.getBoolean("setup_done", false)) {
@@ -412,5 +418,6 @@ class MainActivity : AppCompatActivity() {
         const val REQUEST_CAPTURE = 1001
         const val REQ_MIC = 1002
         const val REQ_WAKE_MODEL = 1003
+        const val REQ_CONTACTS = 1004   // الجزء 4 — READ_CONTACTS
     }
 }

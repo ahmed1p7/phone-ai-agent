@@ -42,6 +42,8 @@ class ControlServer(private val service: DeviceControlService) :
                     "/logs" -> json(logs())
                     "/wake" -> json(WakeWordService.statusJson(service))
                     "/notifications" -> json(notifications(session))
+                    // الجزء 4 — جهات الاتصال للوكيل: ?query=نص&limit=30 (يحتاج READ_CONTACTS ممنوحة)
+                    "/contacts" -> json(contacts(session))
                     else -> status(404, "مسار غير معروف: $uri")
                 }
                 NanoHTTPD.Method.POST -> when (uri) {
@@ -243,6 +245,21 @@ class ControlServer(private val service: DeviceControlService) :
         }
         return base.put("ok", true)
             .put("notifications", NotificationReaderService.latest(limit))
+    }
+
+    /**
+     * الجزء 4 — GET /contacts?query=نص&limit=30 : جهات الاتصال من المزوّد
+     * (يحتاج صلاحية READ_CONTACTS التي يطلبها المستخدم من الواجهة).
+     * يمر عبر بوابة الرمز مثل كل المسارات — والأسماء لا تخرج من الهاتف.
+     */
+    private fun contacts(session: NanoHTTPD.IHTTPSession): JSONObject {
+        val query = param(session, "query") ?: ""
+        val limit = try {
+            (param(session, "limit") ?: "30").toInt()
+        } catch (_: Exception) {
+            30
+        }
+        return ContactsProvider.endpointJson(service, query, limit)
     }
 
     private fun json(o: JSONObject): NanoHTTPD.Response {

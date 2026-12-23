@@ -16,6 +16,7 @@
 """
 import json
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 
@@ -164,6 +165,41 @@ def wake_control(action):
 def notifications(limit=10):
     """M7E — آخر الإشعارات من قارئ إشعارات التطبيق (GET /notifications)"""
     return _get("/notifications?limit={}".format(int(limit)))
+
+
+def contacts(query="", limit=50, use_termux_fallback=True):
+    """
+    الجزء 4 — جهات الاتصال لمهارة واتساب:
+    1) نقطة النهاية في التطبيق (GET /contacts) — تحتاج READ_CONTACTS ممنوحة من المستخدم.
+    2) البديل بلا إذن التطبيق: termux-contact-list (يطلب إذن Termux:API نفسه).
+    النتيجة: قائمة [{name, number}] — ولا يخرج أي اسم من الهاتف.
+    """
+    res = _get("/contacts?query={}&limit={}".format(
+        urllib.parse.quote(str(query or ""), safe=""), int(limit)), timeout=15)
+    if res.get("ok"):
+        return res.get("contacts", [])
+    if use_termux_fallback:
+        try:
+            import shutil
+            import subprocess as _sp
+            if not shutil.which("termux-contact-list"):
+                return []
+            out = _sp.run(["termux-contact-list"], capture_output=True, text=True,
+                          timeout=20).stdout or ""
+            items = json.loads(out) if out.strip() else []
+            contacts = []
+            for c in items if isinstance(items, list) else []:
+                name = str(c.get("name", ""))
+                number = str(c.get("number", ""))
+                if not name or not number:
+                    continue
+                if query and query.lower() not in name.lower():
+                    continue
+                contacts.append({"name": name, "number": number})
+            return contacts
+        except Exception:
+            return []
+    return []
 
 
 def do(action, args=None, timeout=TIMEOUT_POST):
