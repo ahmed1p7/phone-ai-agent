@@ -46,6 +46,7 @@ import time
 
 import asr
 import brain
+import cancel as cancel_mod
 import daemon
 import executor
 import app_registry
@@ -146,6 +147,18 @@ def _screen_and_record():
     return scr
 
 
+def _screen_texts(screen):
+    """M7A — مجموعة نصوص الشاشة (للتحقق من تغيّرها بعد كل خطوة)"""
+    from matcher import normalize
+    texts = set()
+    for node in (screen or {}).get("ui_tree", []) or (screen or {}).get("nodes", []):
+        for key in ("text", "desc"):
+            t = node.get(key)
+            if t:
+                texts.add(normalize(str(t)))
+    return texts
+
+
 def _layer_status():
     """حالة جاهزية الطبقات الخمس — تعرض بـ: python eiko.py --layers"""
     learning.init()
@@ -182,12 +195,17 @@ def _llm_loop(task, think_fn, wants_image, verbose=False, confirm_fn=None, verif
     حلقة Observe → Think → Act → Verify لأي طبقة نموذج (ج/د/هـ).
     think_fn(screen, image, history) → قرار {"action","args","reason"}
     wants_image: الطبقات البصرية (د/هـ) تلتقط لقطة محجوبة الحساس كل خطوة.
+    M7A: تحقق بعد كل خطوة (تغيّر الشاشة) + تلميح إعادة المحاولة بأسلوب مختلف
+    بعد فشل نفس الإجراء مرتين + فحص إشارة الإلغاء بين الخطوات.
     """
     executed = []
     history = []
     done_info = None
     image = (None, None)
     max_steps = int(security.CONFIG.get("max_steps", 12))
+    prev_texts = None
+    last_ok = False
+    action_fails = {}
 
     for step in range(1, max_steps + 1):
         # مراقبة: شجرة العناصر أولاً — الصورة فقط للطبقات البصرية
@@ -198,6 +216,23 @@ def _llm_loop(task, think_fn, wants_image, verbose=False, confirm_fn=None, verif
             break
         if not screen.get("ok"):
             print("تعذر قراءة الشاشة: " + str(screen.get("error")))
+            break
+
+        # M7A — تحقق بعد كل خطوة: الخطوة السابقة الناجحة يجب أن تغيّر الشاشة
+        if prev_texts is not None and last_ok:
+            texts = _screen_texts(screen)
+            if texts == prev_texts:
+                history.append(
+                    "تحذير: الخطوة السابقة نُفّذت لكنها لم تغيّر الشاشة — "
+                    "جرب أسلوباً آخر أو عنصراً مختلفاً تماماً.")
+                if verbose:
+                    print("    (تحقق) الخطوة السابقة لم تغير الشاشة — سيجرب أسلوباً آخر")
+        prev_texts = _screen_texts(screen)
+
+        # M7A — إلغاء الأمر عند أول إشارة
+        if cancel_mod.requested():
+            cancel_mod.clear()
+            print("أُلغي الأمر بطلبك — توقفت عند الخطوة {}.".format(step))
             break
 
         if wants_image and image[0] is None:
@@ -226,14 +261,21 @@ def _llm_loop(task, think_fn, wants_image, verbose=False, confirm_fn=None, verif
 
         res = _execute(action, args, confirm_fn)
         executed.append({"action": action, "args": args})
-        if res.get("ok"):
+        last_ok = bool(res.get("ok"))
+        if last_ok:
             history.append("خطوة {}: {} {} → نجاح".format(
                 step, action, json.dumps(args, ensure_ascii=False)))
         else:
             history.append("خطوة {}: {} {} → فشل: {}".format(
                 step, action, json.dumps(args, ensure_ascii=False), res.get("error")))
+            # M7A — فشل نفس الإجراء مرتين → أمر صريح للنموذج بتغيير الأسلوب
+            action_fails[action] = action_fails.get(action, 0) + 1
+            if action_fails[action] >= 2:
+                history.append(
+                    "تحذير: فشل إجراء «{}» مرتين — لا تعده ثالثة؛ جرب أسلوباً مختلفاً "
+                    "تماماً (زر آخر، تمرير، أو done).".format(action))
         if verbose:
-            print("    النتيجة: " + ("نجاح" if res.get("ok") else "فشل: " + str(res.get("error"))))
+            print("    النتيجة: " + ("نجاح" if last_ok else "فشل: " + str(res.get("error"))))
         # تحديث الصورة للطبقات البصرية بعد كل إجراء
         if wants_image:
             image = (None, None)
@@ -277,6 +319,9 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             return {"success": False, "summary": "لم يكتمل التوضيح — أعد الأمر كاملاً"}
         task = answered
         print("المهمة بعد التوضيح: " + task)
+
+    # M7A — مهمة جديدة: نبدأ بإلغاء نظيف (لا إشارة قديمة تقتل المهمة الجديدة)
+    cancel_mod.clear()
 
     # (0) الفحص الأمني لنص الأمر
     decision, reason = security.check_command(task)
@@ -734,6 +779,13 @@ def daemon_mode():
 
     def _on_command(text):
         print("أمر وارد: " + text)
+        # M7A — إلغاء الأمر الجاري: يُرى عند أقرب خطوة تنفيذ
+        if cancel_mod.is_cancel_text(text):
+            cancel_mod.touch()
+            print("إشارة إلغاء — سيتوقف عند أقرب خطوة.")
+            voice.speak("سأوقف الأمر الحالي عند أقرب خطوة.")
+            voice.notify("إلغاء: سيتوقف الأمر الحالي عند أقرب خطوة")
+            return
         pct = daemon.battery_pct()
         speak_ok = not daemon.voice_paused(
             pct, threshold=int(security.CONFIG.get("voice_battery_min", 15)))
@@ -962,6 +1014,8 @@ def main():
                         help="(M4) ملخص سجل التطبيقات: الفئات، المحروسة، مسارات تحتاج مراجعة")
     parser.add_argument("--apps-refresh", action="store_true", dest="apps_refresh",
                         help="(M4) تحديث سجل التطبيقات فوراً من الهاتف")
+    parser.add_argument("--cancel", action="store_true", dest="cancel_cmd",
+                        help="(M7A) إلغاء الأمر الجاري — يتوقف عند أقرب خطوة")
     args = parser.parse_args()
 
     learning.init()
@@ -1029,6 +1083,13 @@ def main():
         st = app_registry.refresh(force=True)
         print("حدّثت السجل: {} تطبيقاً ({} محدثاً، {} تغيّر إصداره)".format(
             st.get("total", 0), st.get("updated", 0), st.get("version_changed", 0)))
+        return
+
+    # M7A — إلغاء الأمر الجاري
+    if args.cancel_cmd:
+        cancel_mod.touch()
+        print("إشارة إلغاء مُرسلة — الأمر الجاري سيتوقف عند أقرب خطوة.")
+        print("(لو لم يكن شيء جارياً فستُمسح الإشارة تلقائياً عند المهمة القادمة)")
         return
 
     # الإقران مع التطبيق (الوحدة 0): يخزن الرمز في ~/eiko/secrets.json (خارج git)

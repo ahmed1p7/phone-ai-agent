@@ -658,6 +658,19 @@ assert planner.clarify("كلم خالد") is None
 assert planner.clarify("افتح واتساب") is None
 ok("التوضيح عند نقص المعطيات (M6)", "رسالة بلا مستلم → «إلى من؟» + مكالمة بلا طرف → «بمن؟»")
 
+# ٣٩) M7A — إلغاء الأمر: عبارات الإلغاء + دورة الإشارة (لمس/فحص/مسح)
+import cancel as cancel_mod
+assert cancel_mod.is_cancel_text("ألغ الأمر") is True
+assert cancel_mod.is_cancel_text("أوقف الأمر من فضلك") is True
+assert cancel_mod.is_cancel_text("cancel the task") is True
+assert cancel_mod.is_cancel_text("افتح واتساب") is False
+assert cancel_mod.requested() is False
+cancel_mod.touch()
+assert cancel_mod.requested() is True
+cancel_mod.clear()
+assert cancel_mod.requested() is False
+ok("إلغاء الأمر بطلبه أو بالإشارة (M7A)", "«ألغ الأمر»/cancel + ملف إشارة يُفحص كل خطوة")
+
 print()
 print("=" * 48)
 print("كل الاختبارات نجحت ({} اختباراً).".format(PASSED))
