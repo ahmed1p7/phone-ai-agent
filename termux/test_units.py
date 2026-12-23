@@ -578,7 +578,7 @@ assert _caps["input_fields"] == 1
 assert _caps["lists"] == 1
 assert _caps["send_buttons"] == 1
 assert _caps["webview"] is True and _caps["canvas"] is False
-app_registry.record_capabilities("com.whatsapp", {"ui_tree": []})
+app_registry.record_capabilities("com.whatsapp", {"ok": True, "ui_tree": []})
 assert app_registry.get_capabilities("com.whatsapp")["input_fields"] == 0
 ok("قدرات الواجهة من الشجرة (M4)", "بحث/إدخال/قائمة/إرسال/WebView")
 
