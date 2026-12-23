@@ -51,6 +51,30 @@
             android:exported="false"
             android:label="@string/update_screen_title" />
 
+        <!-- الجزء 2 — شاشة الإقران: الرمز مقنّع افتراضياً + زر نسخ -->
+        <activity
+            android:name=".PairingActivity"
+            android:exported="false"
+            android:label="@string/pairing_title" />
+
+        <!-- الجزء 2 — دليل الإعداد الأول (خطوة بخطوة) -->
+        <activity
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:label="@string/setup_title" />
+
+        <!-- الجزء 2 — الإعدادات: حساسية كلمة التنبيه + فاصل التحديثات -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_title" />
+
+        <!-- الجزء 2 — سجل العمليات -->
+        <activity
+            android:name=".HistoryActivity"
+            android:exported="false"
+            android:label="@string/history_title" />
+
         <!-- الفحص الدوري للتحديثات + الاستجابة لإقلاع الجهاز -->
         <receiver
             android:name=".UpdateCheckReceiver"

@@ -70,4 +70,74 @@
     <string name="sha_ok">البصمة مطابقة — الملف سليم</string>
     <string name="sha_mismatch">فشل التحقق من بصمة الملف (SHA-256) — لن يُثبَّت الملف، حاول إعادة التحميل</string>
     <string name="sha_missing">البيان لا يوفر بصمة SHA-256 للتحقق — رفضنا التثبيت احتياطاً (القناة الجديدة تضيفها تلقائياً)</string>
+
+    <!-- ===== الجزء 2 — لوحة الحالة والشاشات الجديدة ===== -->
+    <string name="dashboard_title">لوحة الحالة</string>
+    <string name="status_subtitle">كل بطاقة تظهر حالة مكوّن أساسي — وزر إصلاح مباشر عند نقص شيء</string>
+
+    <!-- بطاقات الحالة -->
+    <string name="card_accessibility_title">خدمة التحكم (إمكانية الوصول)</string>
+    <string name="card_server_title">الخادم المحلي (127.0.0.1:8080)</string>
+    <string name="card_wake_title">كلمة التنبيه «يا إيكو»</string>
+    <string name="card_capture_title">التقاط الشاشة (الرؤية الاحتياطية)</string>
+    <string name="card_battery_title">استثناء البطارية (سامسونج)</string>
+    <string name="card_pair_title">الإقران مع Termux</string>
+    <string name="card_update_title">الإصدار والتحديثات</string>
+    <string name="card_notifications_title">الوصول إلى الإشعارات</string>
+
+    <string name="state_on">تعمل ✓</string>
+    <string name="state_off">متوقفة</string>
+    <string name="state_ready">جاهزة ✓</string>
+    <string name="state_not_ready">غير مفعّلة</string>
+    <string name="state_granted">ممنوحة ✓</string>
+    <string name="state_not_granted">غير ممنوحة</string>
+    <string name="state_exception">مستثناة ✓</string>
+    <string name="state_no_exception">غير مستثناة — قد يقتل النظام الخدمات</string>
+    <string name="state_paired">متصل بالوكيل ✓</string>
+    <string name="state_not_paired">غير متصل — انسخ الرمز إلى Termux</string>
+    <string name="state_up_to_date">أحدث إصدار ✓</string>
+    <string name="state_update_available">تحديث متاح</string>
+
+    <string name="btn_fix_battery">طلب الاستثناء</string>
+    <string name="btn_open_pairing">فتح شاشة الإقران</string>
+    <string name="btn_open_setup">دليل الإعداد خطوة بخطوة</string>
+    <string name="btn_history">السجل</string>
+    <string name="btn_settings">الإعدادات</string>
+
+    <!-- استثناء البطارية (سامسونج Galaxy A54) -->
+    <string name="battery_hint">سامسونج تقتل الخدمات الخلفية بقوة: أضف إيكو إلى «تطبيقات النوم غير المفعّلة» وفعّل «السماح بنشاط الخلفية» من إعدادات البطارية، ثم فعّل الاستثناء هنا</string>
+    <string name="battery_settings_open">فتح إعدادات استثناء البطارية</string>
+
+    <!-- شاشة الإقران -->
+    <string name="pairing_title">رمز الإقران مع Termux</string>
+    <string name="pairing_hint">انسخ الرمز ثم نفّذ في Termux مرة واحدة:\npython eiko.py --pair-token &lt;الرمز&gt;\nالرمز يُخزَّن خارج git في ~/eiko/secrets.json — وبدونه يرفض الخادم كل طلب (401).</string>
+    <string name="token_tap_to_reveal">الرمز مخفي حمايةً — انقر لإظهاره</string>
+    <string name="token_tap_to_hide">انقر للإخفاء مجدداً</string>
+
+    <!-- شاشة الإعداد الأول -->
+    <string name="setup_title">إعداد إيكو — خطوة بخطوة</string>
+    <string name="setup_subtitle">أكمل الخطوات بالترتيب — كل خطوة زر واحد</string>
+    <string name="setup_step_accessibility">١) فعّل خدمة التحكم (إمكانية الوصول)</string>
+    <string name="setup_step_notifications">٢) امنح الوصول إلى الإشعارات</string>
+    <string name="setup_step_microphone">٣) امنح صلاحية الميكروفون (كلمة التنبيه)</string>
+    <string name="setup_step_battery">٤) استثنِ إيكو من قتل البطارية</string>
+    <string name="setup_step_model">٥) استورد نموذج كلمة التنبيه (ZIP)</string>
+    <string name="setup_step_pair">٦) الإقران مع Termux (انسخ الرمز)</string>
+    <string name="setup_done">تم الإعداد ✓ — يمكنك إغلاق هذه الشاشة</string>
+    <string name="setup_finish">إنهاء الإعداد</string>
+    <string name="setup_do_step">تنفيذ</string>
+    <string name="setup_done_step">تمت ✓</string>
+
+    <!-- شاشة الإعدادات -->
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_wake_sensitivity">حساسية كلمة التنبيه (حد السكون)</string>
+    <string name="settings_wake_sensitivity_hint">قيمة أعلى = يقطع تسجيل الأمر أسرع في الأماكن الصاخبة — أو استخدم المعايرة: python eiko.py --wake-calibrate</string>
+    <string name="settings_update_frequency">فحص التحديثات كل (ساعات)</string>
+    <string name="settings_agent_side">إعدادات الوكيل (من Termux):</string>
+    <string name="settings_agent_hint">التأكيدات (confirm_words) والتطبيقات المحروسة (protected_apps) وأسماء جهات الاتصال (user_aliases) تُدار في ~/eiko/config.json خارج التطبيق — الأمان يبقى في ملف واحد لا يدخله شيء من الخارج.</string>
+
+    <!-- شاشة السجل -->
+    <string name="history_title">سجل العمليات</string>
+    <string name="history_hint">آخر 200 عملية من داخل خدمة التحكم (إجراءات ونتائج وأخطاء) — في الذاكرة فقط ولا يكتب في ملف أبداً</string>
+    <string name="history_empty">لا يوجد سجل بعد — شغّل أمراً من Termux</string>
 </resources>

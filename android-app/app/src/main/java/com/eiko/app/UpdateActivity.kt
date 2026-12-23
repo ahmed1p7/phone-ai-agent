@@ -1,6 +1,6 @@
 package com.eiko.app
 
-import android.app.Activity
+import androidx.appcompat.app.AppCompatActivity
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -26,7 +26,7 @@ import java.io.File
  * شاشة التحديث: تعرض تفاصيل الإصدار الجديد وتحمّله ثم تفتح مثبت الحزم.
  * زر التحميل يبدأ التنزيل فوراً، وعند اكتمال التنزيل يفتح التطبيق مثبتاً.
  */
-class UpdateActivity : Activity() {
+class UpdateActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
 

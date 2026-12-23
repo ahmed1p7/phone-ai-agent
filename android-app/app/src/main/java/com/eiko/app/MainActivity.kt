@@ -1,19 +1,19 @@
 package com.eiko.app
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -21,23 +21,34 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 /**
- * الشاشة الرئيسية لإيكو:
- *  - زر تفعيل خدمة التحكم (إمكانية الوصول = اليد والشجرة)
- *  - زر تفعيل التقاط الشاشة (MediaProjection = العين الاحتياطية)
- *  - مؤشر الحالة يتحدث تلقائياً + سجل آخر العمليات
- *  - فحص التحديثات: فحص صامت عند الفتح + فحص دوري كل 6 ساعات + زر يدوي
- *  - الوحدة 0: عرض «رمز الإقران» لنسخه إلى Termux (python eiko.py --pair-token)
+ * الجزء 2 — الشاشة الرئيسية: لوحة حالة Material 3 كاملة (RTL تلقائي + وضع داكن):
+ *  - بطاقة خدمة التحكم (إمكانية الوصول) والخادم المحلي — زر تفعيل الخدمة
+ *  - بطاقة كلمة التنبيه «يا إيكو» — تفعيل/استيراد نموذج
+ *  - بطاقة التقاط الشاشة (الرؤية الاحتياطية)
+ *  - بطاقة استثناء البطارية (سامسونج تقتل الخدمات — زر إصلاح مباشر)
+ *  - بطاقة الوصول إلى الإشعارات
+ *  - بطاقة الإقران (الرمز في شاشة مستقلة، مقنّع افتراضياً — نقرة تكشفه)
+ *  - بطاقة الإصدار والتحديثات
+ *  - أزرار: دليل الإعداد خطوة بخطوة، السجل، الإعدادات
+ * الحالة تتحدث تلقائياً كل 3 ثوان، وأول تشغيل يفتح دليل الإعداد مباشرة.
  */
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var statusText: TextView
+    private lateinit var accStatus: TextView
+    private lateinit var serverStatus: TextView
+    private lateinit var wakeStatus: TextView
+    private lateinit var captureStatus: TextView
+    private lateinit var batteryStatus: TextView
+    private lateinit var notifStatus: TextView
+    private lateinit var pairStatus: TextView
+    private lateinit var updateStatus: TextView
     private lateinit var logText: TextView
     private lateinit var versionText: TextView
-    private lateinit var tokenText: TextView
 
     @Volatile private var checking = false
     @Volatile private var updateChecking = false
+    @Volatile private var pingOk = false
 
     private val refreshLoop: Runnable = object : Runnable {
         override fun run() {
@@ -50,20 +61,16 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        statusText = findViewById(R.id.statusText)
+        accStatus = findViewById(R.id.accStatus)
+        serverStatus = findViewById(R.id.serverStatus)
+        wakeStatus = findViewById(R.id.wakeStatus)
+        captureStatus = findViewById(R.id.captureStatus)
+        batteryStatus = findViewById(R.id.batteryStatus)
+        notifStatus = findViewById(R.id.notifStatus)
+        pairStatus = findViewById(R.id.pairStatus)
+        updateStatus = findViewById(R.id.updateStatus)
         logText = findViewById(R.id.logText)
         versionText = findViewById(R.id.versionText)
-        tokenText = findViewById(R.id.tokenText)
-
-        // الوحدة 0: عرض رمز الإقران (يولَّد مرة واحدة عند أول تشغيل)
-        val token = AuthToken.get(this)
-        tokenText.text = token
-
-        findViewById<Button>(R.id.btnCopyToken).setOnClickListener {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Eiko pairing token", token))
-            Toast.makeText(this, R.string.token_copied, Toast.LENGTH_SHORT).show()
-        }
 
         findViewById<Button>(R.id.btnEnable).setOnClickListener {
             // يفتح قائمة خدمات إمكانية الوصول في الهاتف لتفعيل «إيكو»
@@ -78,19 +85,39 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnWake).setOnClickListener { toggleWake() }
         findViewById<Button>(R.id.btnWakeModel).setOnClickListener { importWakeModel() }
 
-        findViewById<Button>(R.id.btnCheck).setOnClickListener { refresh() }
-
+        findViewById<Button>(R.id.btnBattery).setOnClickListener { openBatterySettings() }
+        findViewById<Button>(R.id.btnNotifications).setOnClickListener {
+            startActivity(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS.let { Intent(it) })
+        }
+        findViewById<Button>(R.id.btnPairing).setOnClickListener {
+            startActivity(Intent(this, PairingActivity::class.java))
+        }
         findViewById<Button>(R.id.btnUpdate).setOnClickListener { checkForUpdates(true) }
+        findViewById<Button>(R.id.btnSetup).setOnClickListener {
+            startActivity(Intent(this, SetupActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnHistory).setOnClickListener {
+            startActivity(Intent(this, HistoryActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnSettings).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
 
-        // رقم النسخة المعروضة على الشاشة
+        // رقم النسخة المعروض على الشاشة
         versionText.text = getString(R.string.version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
 
-        // إذن الإشعارات (أندرويد 13+) حتى تظهر إشعارات خدمة التقاط الشاشة
+        // إذن الإشعارات (أندرويد 13+) حتى تظهر إشعارات الخدمات والتحديثات
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
-        // فحص دوري للتحديثات (كل 6 ساعات) + فحص صامت الآن
+        // الجزء 2 — أول تشغيل: دليل الإعداد خطوة بخطوة مباشرة
+        val prefs = getSharedPreferences("eiko_prefs", MODE_PRIVATE)
+        if (!prefs.getBoolean("setup_done", false)) {
+            startActivity(Intent(this, SetupActivity::class.java))
+        }
+
+        // فحص دوري للتحديثات (WorkManager — كل 6 ساعات افتراضياً) + فحص صامت الآن
         UpdateScheduler.schedule(this)
         checkForUpdates(false)
 
@@ -111,8 +138,11 @@ class MainActivity : Activity() {
                 result.onSuccess { info ->
                     updateChecking = false
                     if (info == null) {
+                        setUpdateStatus(getString(R.string.state_up_to_date), true)
                         if (manual) Toast.makeText(this, R.string.update_none, Toast.LENGTH_SHORT).show()
                     } else {
+                        setUpdateStatus(
+                            getString(R.string.state_update_available) + " — " + info.versionName, false)
                         // إشعار «يتوفر تحديث» + فتح الشاشة فوراً إذا الفحص يدوي
                         UpdateNotifier.show(this, info)
                         if (manual) startActivity(UpdateActivity.intent(this, info))
@@ -120,16 +150,14 @@ class MainActivity : Activity() {
                 }
                 result.onFailure {
                     updateChecking = false
+                    setUpdateStatus(getString(R.string.update_failed), false)
                     if (manual) Toast.makeText(this, R.string.update_failed, Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
-    /**
-     * طلب إذن التقاط الشاشة (مرة واحدة):
-     * نافذة النظام ← إن وافق المستخدم تبدأ ScreenCaptureService وتظل جاهزة.
-     */
+    /** طلب إذن التقاط الشاشة (مرة واحدة): نافذة النظام ← تبدأ ScreenCaptureService */
     private fun requestScreenCapturePermission() {
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         @Suppress("DEPRECATION")
@@ -167,16 +195,37 @@ class MainActivity : Activity() {
         handler.removeCallbacks(refreshLoop)
     }
 
-    /** فحص حالة الخادم المحلي وعرضها مع آخر السجلات */
+    /** تحديث كل بطاقات اللوحة: البوابات المحلية فوراً + ping الخادم في خيط */
     private fun refresh() {
+        // البطاقات المحلية — بلا شبكة
+        setCard(accStatus, DeviceControlService.connected,
+            getString(R.string.state_on), getString(R.string.state_off))
+        setCard(wakeStatus,
+            WakeWordService.active,
+            if (WakeWordService.modelDir(this) == null)
+                getString(R.string.state_not_ready) + " — " + getString(R.string.wake_model_missing)
+            else
+                getString(R.string.state_on),
+            if (WakeWordService.isEnabled(this)) getString(R.string.state_off)
+            else getString(R.string.state_not_ready))
+        setCard(captureStatus, ScreenCaptureService.active,
+            getString(R.string.state_ready), getString(R.string.state_not_ready))
+        setCard(batteryStatus, batteryExempted(),
+            getString(R.string.state_exception), getString(R.string.state_no_exception))
+        setCard(notifStatus, NotificationAccess.enabled(this),
+            getString(R.string.state_granted), getString(R.string.state_not_granted))
+        val logs = DeviceControlService.getLogs()
+        logText.text = if (logs.isEmpty()) {
+            getString(R.string.no_logs)
+        } else {
+            logs.takeLast(8).joinToString("\n")
+        }
+
+        // الخادم والإقران — ping موثق في خيط (الرمز عبر بوابة المصادقة أيضاً)
         if (checking) return
         checking = true
-        statusText.text = getString(R.string.checking)
-
         thread {
-            var serviceOn = false
-            var captureOn = false
-            var app = ""
+            var ok = false
             var authMismatch = false
             var conn: HttpURLConnection? = null
             try {
@@ -189,9 +238,7 @@ class MainActivity : Activity() {
                 if (code == 200) {
                     val body = conn.inputStream.bufferedReader().readText()
                     val obj = JSONObject(body)
-                    serviceOn = obj.optBoolean("service", false)
-                    captureOn = obj.optBoolean("screen_capture", false)
-                    app = obj.optString("current_app", "")
+                    ok = obj.optBoolean("service", false)
                 } else if (code == 401) {
                     authMismatch = true
                 }
@@ -201,24 +248,56 @@ class MainActivity : Activity() {
                 // إصلاح تسريب اتصال: disconnect() في كل المسارات (كان غائباً عند الخطأ)
                 conn?.disconnect()
             }
-
-            val finalService = serviceOn
-            val finalCapture = captureOn
-            val finalApp = app.ifEmpty { "غير معروف" }
+            pingOk = ok
+            val finalOk = ok
+            val finalAuth = authMismatch
             handler.post {
-                statusText.text = when {
-                    authMismatch -> getString(R.string.token_mismatch)
-                    finalService -> getString(R.string.status_ok, finalApp) + " " +
-                            getString(if (finalCapture) R.string.capture_on else R.string.capture_off)
-                    else -> getString(R.string.status_off)
-                }
-                val logs = DeviceControlService.getLogs()
-                logText.text = if (logs.isEmpty()) {
-                    getString(R.string.no_logs)
-                } else {
-                    logs.takeLast(30).joinToString("\n")
-                }
                 checking = false
+                if (finalAuth) {
+                    serverStatus.text = getString(R.string.token_mismatch)
+                    serverStatus.setTextAppearance(R.style.TextAppearance_Eiko_StatusBad)
+                    pairStatus.text = getString(R.string.token_mismatch)
+                    pairStatus.setTextAppearance(R.style.TextAppearance_Eiko_StatusBad)
+                } else {
+                    setCard(serverStatus, finalOk,
+                        getString(R.string.state_ready), getString(R.string.state_off))
+                    setCard(pairStatus, finalOk,
+                        getString(R.string.state_paired), getString(R.string.state_not_paired))
+                }
+            }
+        }
+    }
+
+    private fun setCard(view: TextView, ok: Boolean, okText: String, badText: String) {
+        view.text = if (ok) okText else badText
+        view.setTextAppearance(
+            if (ok) R.style.TextAppearance_Eiko_StatusOk else R.style.TextAppearance_Eiko_StatusBad
+        )
+    }
+
+    private fun setUpdateStatus(text: String, ok: Boolean) {
+        updateStatus.text = text
+        updateStatus.setTextAppearance(
+            if (ok) R.style.TextAppearance_Eiko_StatusOk else R.style.TextAppearance_Eiko_StatusWarn
+        )
+    }
+
+    /** هل استثنى المستخدم إيكو من قتل البطارية؟ (سامسونج Galaxy A54) */
+    private fun batteryExempted(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        return pm != null && pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    /** فتح إعدادات استثناء البطارية — القائمة العامة بلا صلاحيات إضافية */
+    private fun openBatterySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(this, R.string.battery_settings_open, Toast.LENGTH_SHORT).show()
             }
         }
     }

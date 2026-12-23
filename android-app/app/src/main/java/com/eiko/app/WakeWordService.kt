@@ -69,6 +69,10 @@ class WakeWordService : Service() {
         private const val KEY_PHRASES = "wake_phrases"
         private const val KEY_SILENCE_RMS = "wake_silence_rms"
 
+        // الجزء 2 — مفتاحا التخزين علنان لشاشة الإعدادات (نفس المكان الذي تقرأه الخدمة)
+        const val PREFS_NAME = PREFS
+        const val KEY_SILENCE_NAME = KEY_SILENCE_RMS
+
         private const val DEFAULT_PHRASES = "eiko,echo,eko,yeko"
         private const val DEFAULT_SILENCE_RMS = 700.0
         private const val BATTERY_MIN = 15
@@ -146,6 +150,12 @@ class WakeWordService : Service() {
         fun silenceRms(context: Context): Double =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getFloat(KEY_SILENCE_RMS, DEFAULT_SILENCE_RMS.toFloat()).toDouble()
+
+        /** الجزء 2 — ضبط حد السكون من شاشة الإعدادات (دالة واحدة لتطابق المفاتيح) */
+        fun setSilenceRms(context: Context, value: Double) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putFloat(KEY_SILENCE_RMS, value.toFloat()).apply()
+        }
 
         /**
          * بدء الخدمة (من الشاشة أو من خدمة إمكانية الوصول بعد الإقلاع).
