@@ -157,7 +157,19 @@ jobs:
         run: |
           set -euo pipefail
           APK="android-app/app/build/outputs/apk/release/app-release.apk"
+          UNSIGNED="android-app/app/build/outputs/apk/release/app-release-unsigned.apk"
+          # مخرج البناء: موقّع أو app-release-unsigned.apk (أسرار التوقيع مفقودة)
           if [ ! -f "$APK" ]; then
+            if [ -f "$UNSIGNED" ]; then
+              echo "::error::بُني APK لكنه غير موقّع — لا يُنشر إصدار غير موقّع أبداً"
+              echo "::error::أضف أسرار التوقيع يدوياً (Settings ← Secrets and variables ← Actions ← New repository secret) ثم أعد الدفع:"
+              echo "::error::  1) EIKO_KEYSTORE_BASE64  = محتوى ملف eiko-release.jks مرمّزاً: base64 -w0 eiko-release.jks"
+              echo "::error::  2) EIKO_KEYSTORE_PASSWORD = كلمة مرور مخزن المفاتيح"
+              echo "::error::  3) EIKO_KEY_ALIAS        = اسم مفتاح التوقيع"
+              echo "::error::  4) EIKO_KEY_PASSWORD      = كلمة مرور المفتاح"
+              echo "::error::  5) RELEASES_TOKEN        = رمز GitHub (Contents write) لنشر الإصدار في phone-ai-agent-releases"
+              exit 1
+            fi
             echo "::error::لم يُبن ملف APK — راجع خطوة البناء أعلاه"
             exit 1
           fi
