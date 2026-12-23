@@ -96,6 +96,32 @@ def sms_summary(items, limit=3):
     return "{} رسالة: ".format(len(items)) + "؛ ".join(out) + extra
 
 
+def notifications_summary(items, limit=5, is_protected=None):
+    """
+    M7E — تلخيص الإشعارات (دالة نقية):
+    آخر الإشعارات مع اسم التطبيق وعنوانه — إشعارات التطبيقات المحروسة
+    (بنك/محفظة — قد تحمل رموز تحقق) تُحجب نصوصها وتظهر «أُخفي محتواه».
+    """
+    if not items:
+        return "لا إشعارات جديدة."
+    is_protected = is_protected or (lambda pkg: False)
+    out = []
+    for n in items[:limit]:
+        pkg = str(n.get("package", ""))
+        app = pkg.split(".")[-1] if pkg else "غير معروف"
+        title = str(n.get("title", "")).strip()[:40]
+        text = str(n.get("text", "")).strip()[:40]
+        if is_protected(pkg):
+            out.append("إشعار من {} (تطبيق محروس — أُخفي محتواه)".format(app))
+        else:
+            piece = "من {}: {}".format(app, title)
+            if text and text != title:
+                piece += " — " + text
+            out.append(piece)
+    extra = "" if len(items) <= limit else "، و{} إشعارات أخرى".format(len(items) - limit)
+    return "آخر الإشعارات: " + "؛ ".join(out) + extra
+
+
 # ---------------- التنفيذ عبر Termux ----------------
 
 def battery_text():
@@ -200,3 +226,16 @@ def handle(task, confirm=None):
         if intent == "open" and looks_like_url(s.get("value", "")):
             return open_url(s.get("value", ""))
     return None
+
+
+def notifications_text(limit=10, is_protected=None):
+    """M7E — قراءة آخر الإشعارات عبر قارئ إشعارات التطبيق (GET /notifications)"""
+    import phone
+    try:
+        res = phone.notifications(limit=limit)
+    except Exception:
+        return "تعذر قراءة الإشعارات."
+    if not res.get("ok"):
+        return str(res.get("error", "قارئ الإشعارات غير مفعّل."))
+    items = res.get("notifications", []) or []
+    return notifications_summary(items, limit=5, is_protected=is_protected)

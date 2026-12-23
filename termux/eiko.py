@@ -451,6 +451,13 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
         voice.speak(summary)
         return {"success": True, "summary": summary, "layer": "قراءة"}
 
+    # ============ M7E — قراءة الإشعارات (قارئ إشعارات التطبيق) ============
+    if len(_intents) == 1 and _intents[0].get("intent") == "read_notifications":
+        answer = helpers.notifications_text(limit=10, is_protected=security.is_protected)
+        print(answer)
+        voice.speak(answer)
+        return {"success": True, "summary": answer, "layer": "إشعارات"}
+
     # ============ (ب) شجرة العناصر + بحث نصي — الهدف 50-200ms ============
     t_b = time.time()
     steps = planner.plan(task, screen, apps_list)

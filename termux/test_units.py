@@ -754,6 +754,23 @@ assert "موافقتك" in helpers.read_sms(confirm=None)            # بلا م
 assert "موافقتك" in helpers.read_sms(confirm=lambda q: False)  # رفض المستخدم → رفض
 ok("توجيه الأدوات المساعدة (M7D)", "«اقرأ الرسائل» لا يجوز إلا بموافقة صريحة")
 
+# ٤٥) M7E — تلخيص الإشعارات (محجوبة للتطبيقات المحروسة) + نية القراءة
+assert planner.parse_steps("اقرا الاشعارات")[0]["intent"] == "read_notifications"
+assert planner.parse_steps("read notifications")[0]["intent"] == "read_notifications"
+_items = [{"package": "com.whatsapp", "title": "خالد", "text": "أهلاً"},
+          {"package": "com.bank.app", "title": "OTP", "text": "123456"},
+          {"package": "com.instagram.android", "title": "إعجاب جديد", "text": "أعجب بمنشورك"}]
+_ns = helpers.notifications_summary(_items, limit=5,
+                                    is_protected=lambda p: p == "com.bank.app")
+assert "خالد" in _ns and "أهلاً" in _ns, _ns
+assert "123456" not in _ns                       # محتوى البنك محجوب (رموز تحقق)
+assert "أُخفي محتواه" in _ns
+assert "إعجاب" in _ns
+assert helpers.notifications_summary([]) == "لا إشعارات جديدة."
+_many2 = [{"package": "com.x", "title": "عنوان {}".format(i), "text": ""} for i in range(8)]
+assert "إشعارات أخرى" in helpers.notifications_summary(_many2, limit=5)
+ok("تلخيص الإشعارات (M7E)", "قراءة صوتية + حجب إشعارات المحروسة (رموز البنك)")
+
 print()
 print("=" * 48)
 print("كل الاختبارات نجحت ({} اختباراً).".format(PASSED))

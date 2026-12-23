@@ -154,6 +154,11 @@ def wake_control(action):
     return _post("/wake", {"action": action})
 
 
+def notifications(limit=10):
+    """M7E — آخر الإشعارات من قارئ إشعارات التطبيق (GET /notifications)"""
+    return _get("/notifications?limit={}".format(int(limit)))
+
+
 def do(action, args=None, timeout=TIMEOUT_POST):
     """
     تنفيذ إجراء واحد على الهاتف.

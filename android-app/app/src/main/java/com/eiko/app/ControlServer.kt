@@ -41,6 +41,7 @@ class ControlServer(private val service: DeviceControlService) :
                     "/apps" -> json(service.appsJson())
                     "/logs" -> json(logs())
                     "/wake" -> json(WakeWordService.statusJson(service))
+                    "/notifications" -> json(notifications(session))
                     else -> status(404, "مسار غير معروف: $uri")
                 }
                 NanoHTTPD.Method.POST -> when (uri) {
@@ -214,6 +215,27 @@ class ControlServer(private val service: DeviceControlService) :
         return JSONObject()
             .put("ok", true)
             .put("logs", JSONArray(DeviceControlService.getLogs()))
+    }
+
+    /**
+     * M7E — GET /notifications?limit=10 : آخر الإشعارات من قارئ الإشعارات
+     * (ذاكرة فقط، بلا أي كتابة قرص). إن لم يفعّل المستخدم قارئ الإشعارات
+     * من إعدادات النظام يرجع connected=false مع إرشاد التفعيل.
+     */
+    private fun notifications(session: NanoHTTPD.IHTTPSession): JSONObject {
+        val limit = try {
+            (param(session, "limit") ?: "10").toInt()
+        } catch (_: Exception) {
+            10
+        }
+        val base = NotificationReaderService.statusJson()
+        if (!NotificationReaderService.connected) {
+            return base.put("ok", false)
+                .put("error", "قارئ الإشعارات غير مفعّل — الإعدادات ← تطبيقات خاصة " +
+                     "← الوصول إلى الإشعارات ← إيكو ← تشغيل")
+        }
+        return base.put("ok", true)
+            .put("notifications", NotificationReaderService.latest(limit))
     }
 
     private fun json(o: JSONObject): NanoHTTPD.Response {
