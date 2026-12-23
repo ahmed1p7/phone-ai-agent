@@ -33,6 +33,7 @@ import security
 import voice
 import brain
 import paths
+import asr
 
 PASSED = 0
 
@@ -343,6 +344,55 @@ for voc_cmd in ("اِحْذَف الرسائل", "اِحْذِف", "اَدْفَ
     dv, _ = security.check_command(voc_cmd)
     assert dv == "ask", voc_cmd
 ok("الأوامر الإنجليزية والمُشَكّلة تطلب تأكيداً", "send/call/transfer/delete + حذف/ادفع/اتصل مُشَكّلة")
+
+# ١٨) M1 — بناء وسائط لغة محرك termux: -l عند الدعم + التثبيت اليدوي أولوية
+assert asr.build_language_args("ar", True) == ["-l", "ar"]
+assert asr.build_language_args("ar-SA", True) == ["-l", "ar-SA"]
+assert asr.build_language_args("ar", False) == []            # لا دعم → بلا وسيطة
+assert asr.build_language_args(None, True) == []            # بلا لغة → بلا وسيطة
+assert asr.build_language_args("ar", False, pinned=["-l", "ar-EG"]) == ["-l", "ar-EG"]
+assert asr.build_language_args(None, False, pinned=None) == []
+ok("توجيه لغة محرك termux (M1)", "-l عند الدعم + تثبيت يدوي أولوية")
+
+# ١٩) M1 — تهدئة حلقة الاستماع المتزايدة (وقف وميض الميكروفون)
+assert asr.next_backoff(0) == 0.0                 # كلام مسموع = لا انتظار
+b1, b2, b5, b9 = (asr.next_backoff(k) for k in (1, 2, 5, 9))
+assert 0 < b1 <= b2 <= b5 <= b9                   # تزايد لطيف
+assert asr.next_backoff(50) == asr.ASR_DEFAULTS["cooldown_max_s"]  # سقف
+assert asr.next_backoff(100, base=2.0, cap=8.0) == 8.0              # سقف مخصص
+ok("تهدئة الاستماع المتزايدة (M1)", "سقف {}s مهما طال الفراغ".format(asr.ASR_DEFAULTS["cooldown_max_s"]))
+
+# ٢٠) M1 — اختيار المحرك من نتائج القياس: الدقة أولاً ثم الزمن
+_r = {
+    "termux": {"n": 5, "accuracy": 0.6, "latency_ms": 3000},
+    "whisper": {"n": 5, "accuracy": 0.9, "latency_ms": 9000},
+    "vosk": {"n": 5, "accuracy": 0.9, "latency_ms": 4000},
+}
+assert asr.pick_best(_r) == "vosk"                 # تعادل دقة → الأسرع
+assert asr.pick_best({}) is None                   # لا نتائج → لا توصية
+assert asr.pick_best({"x": {"n": 0, "accuracy": 1.0}}) is None      # بلا عبارات
+assert asr.pick_best({"x": "ليس قاموساً"}) is None
+ok("اختيار المحرك بالقياس (M1)", "دقة متساوية → الأسرع يفوز")
+
+# ٢١) M1 — قراءة مخرجات whisper.cpp + درجة التشابه المعطّل
+_w = asr.parse_whisper_output(
+    "whisper_init: model loaded\n"
+    "[00:00:00.000 --> 00:00:02.000] افتح الكاميرا\n"
+    "[00:00:02.000 --> 00:00:04.000] now please\n"
+    "\n"
+)
+assert _w == "افتح الكاميرا now please", repr(_w)
+assert asr.parse_whisper_output("") == ""
+assert asr.score("افتح الكاميرا", "افتح الكاميره") > 0.7   # تطبيع ة/ه
+assert asr.score("", "شيء") == 0.0
+assert asr.score("نص", "") == 0.0
+ok("قراءة مخرجات whisper + درجة التشابه (M1)", _w)
+
+# ٢٢) M1 — إعدادات asr مدموجة من الافتراضيات حتى لو غاب مفتاح المستخدم
+_asr_cfg = asr.asr_config()
+assert _asr_cfg["engine"] == "termux" and _asr_cfg["language"] == "ar"
+assert security.CONFIG["asr"]["engine"] == "termux"          # موجود في CONFIG الأصلية
+ok("إعدادات محركات الصوت مدموجة (M1)", "engine=termux language=ar")
 
 print()
 print("=" * 48)

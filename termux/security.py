@@ -63,6 +63,16 @@ DEFAULTS = {
     "llama_server_cmd": "llama-server",
     "llama_port_text": 8081,
     "llama_port_vision": 8082,
+    # M1 — محركات التعرف على الكلام وتوجيه اللغة (تفاصيلها في asr.py)
+    "asr": {
+        "engine": "termux",            # termux | vosk | whisper | auto
+        "language": "ar",              # تمرر للمحرك إن كان يدعم تحديدها
+        "termux_language_args": None,  # تثبيت يدوي مثل ["-l", "ar"]
+        "vosk_model": "/sdcard/Eiko/models/vosk-ar-0.15",
+        "whisper_model": "/sdcard/Eiko/models/ggml-base.bin",
+        "cooldown_s": 1.2,             # تهدئة بين نوافذ الاستماع
+        "cooldown_max_s": 6.0,
+    },
 }
 
 

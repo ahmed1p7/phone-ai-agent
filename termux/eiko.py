@@ -25,6 +25,9 @@
   python eiko.py --stats              # إحصائيات الذاكرة
   python eiko.py --layers             # حالة الطبقات الخمس
   python eiko.py --report             # تقرير الأداء الأسبوعي
+  python eiko.py --asr-status         # (M1) حالة محركات التعرف الصوتي
+  python eiko.py --stt-probe          # (M1) اكتشاف دعم -l في termux-speech-to-text
+  python eiko.py --asr-test           # (M1) قياس محركات الصوت على أوامرك
   python train.py demo "اسم_المهمة"   # تعليم مهمة جديدة (وضع العرض)
 """
 import argparse
@@ -34,6 +37,7 @@ import os
 import sys
 import time
 
+import asr
 import brain
 import executor
 import learning
@@ -437,33 +441,24 @@ def _record_failure(task):
         pass
 
 
-# ================= وضع الاستماع الصوتي (الخطوة 7) =================
+# ================= وضع الاستماع الصوتي (M1) =================
 
 def listen_mode(use_replay=True, verbose=False, wake=True):
     """
-    وضع الاستماع: كلمة التنبيه «يا إيكو» ثم الأمر.
-    مثال صوتي: «يا إيكو افتح واتساب» — لا ينفذ شيء إلا بعد النداء.
-    قل «توقف» للإنهاء.
+    وضع الاستماع (M1 — البنية الجديدة):
+    - الحلقة داخل voice.listen_loop: تهدئة متزايدة بين النوافذ الفارغة
+      (لا «وميض ميكروفون») + توجيه اللغة عبر المحرك المضبوط في config.
+    - كلمة التنبيه «يا إيكو» ثم الأمر — قل «توقف» للإنهاء.
     """
     if wake:
         print("وضع الاستماع الصوتي. انادي: «يا إيكو» ثم أمرك مباشرة.")
+        print("محرك التعرف: " + asr.asr_config().get("engine", "termux"))
         voice.speak("إيكو جاهز. قل: يا إيكو، ثم أمرك.")
     else:
         print("وضع الاستماع الصوتي (بدون كلمة تنبيه) — كل كلامك أمر.")
         voice.speak("إيكو جاهز. تكلم بأمرك بعد نافذة الصوت.")
-    while True:
-        if wake:
-            text = voice.listen_command()
-            if not text:
-                continue
-        else:
-            text = voice.listen_once()
-            if not text:
-                continue
-        print("سمعت: " + text)
-        if any(w in text for w in ("توقف", "خروج", "انهاء", "إيقاف", "ايقاف")):
-            voice.speak("تم الإيقاف. إلى اللقاء.")
-            break
+
+    def _handle(text):
         try:
             result = run_task(
                 text,
@@ -474,8 +469,14 @@ def listen_mode(use_replay=True, verbose=False, wake=True):
             voice.speak(result.get("summary", "انتهى"))
             voice.notify("{}: {}".format(text, result.get("summary", "")))
         except KeyboardInterrupt:
-            voice.speak("تم الإيقاف. إلى اللقاء.")
-            break
+            return False  # إيقاف الجلسة
+        return None
+
+    try:
+        voice.listen_loop(wake=wake, handle_command=_handle)
+    except KeyboardInterrupt:
+        pass
+    voice.speak("تم الإيقاف. إلى اللقاء.")
 
 
 def _voice_confirm(question):
@@ -484,6 +485,82 @@ def _voice_confirm(question):
     answer = voice.listen_once() or ""
     print("   جوابك الصوتي: " + answer)
     return any(w in answer for w in ("نعم", "ايوه", "ايه", "اوكي", "أوكي", "اوك"))
+
+
+# ================= قياس محركات التعرف (--asr-test — M1) =================
+
+# عبارات قياس افتراضية من الاستخدام الحقيقي: عربية/إنجليزية/مختلطة
+ASR_TEST_PHRASES = [
+    "افتح الكاميرا",
+    "افتح واتساب",
+    "شغل الأغاني",
+    "open youtube",
+    "افتح settings ثم شغل البلوتوث",
+]
+
+
+def run_asr_test(n=5, engine_names=None):
+    """
+    قياس الدقة والزمن لكل محرك متاح على أوامرك الحقيقية:
+    لكل عبارة: انطقها ثم اكتب ما قلته — والدرجة بالتشابه المعطّل (تطبيع عربي).
+    النتائج تُخزن في data/asr_test.json — و engine:auto يختار الأفضل منها.
+    """
+    phrases = ASR_TEST_PHRASES[:max(1, int(n))]
+    available = []
+    for name, ok, why in asr.engines_status():
+        if engine_names and name not in engine_names:
+            continue
+        if ok:
+            available.append([e for e in asr.engines() if e.name == name][0])
+        else:
+            print("  ({}) غير متاح — {}".format(name, why))
+    if not available:
+        print("لا محرك صوت متاح للقياس — ثبّت Termux:API أولاً.")
+        return
+    print("قياس {} محرك على {} عبارة. لكل عبارة: انطقها، ثم اكتب ما قلته للمقارنة.".format(
+        len(available), len(phrases)))
+    results = {}
+    for eng in available:
+        print("\nمحرك «{}» — ابدأ:".format(eng.name))
+        for phrase in phrases:
+            try:
+                input("اضغط Enter ثم انطق: «{}» — ".format(phrase))
+            except EOFError:
+                break
+            t0 = time.time()
+            heard = eng.transcribe(timeout=90)
+            ms = int((time.time() - t0) * 1000)
+            print("   سمعت: {!r} ({}ms)".format(heard, ms))
+            try:
+                truth = input("   ما قلته فعلاً (Enter = تخطي): ").strip()
+            except EOFError:
+                truth = ""
+            if not truth:
+                continue
+            s = asr.score(heard, truth)
+            results.setdefault(eng.name, []).append({
+                "phrase": phrase, "truth": truth, "heard": heard,
+                "similarity": round(s, 3), "ms": ms,
+            })
+            print("   التشابه: {:.0%}".format(s))
+    summary = {}
+    for name, runs in results.items():
+        summary[name] = {
+            "n": len(runs),
+            "accuracy": round(sum(r["similarity"] for r in runs) / len(runs), 3),
+            "latency_ms": int(sum(r["ms"] for r in runs) / len(runs)),
+        }
+    asr.save_results(summary)
+    print("\n" + "=" * 56)
+    print("النتيجة (الدقة أولاً ثم الزمن):")
+    for name, r in sorted(summary.items(), key=lambda kv: (-kv[1]["accuracy"], kv[1]["latency_ms"])):
+        print("  {:<10} دقة {:.0%}   متوسط زمن {}ms   ({} عبارة)".format(
+            name, r["accuracy"], r["latency_ms"], r["n"]))
+    best = asr.pick_best(summary)
+    if best:
+        print("\nالتوصية: «{}» — للتثبيت الدائم في config.json: "
+              '"asr": {"engine": "{}"}"'.format(best, best))
+        print("أو مؤقتاً لهذه الجلسة: python eiko.py --listen --asr-engine {}".format(best))
 
 
 # ================= المحادثة النصية =================
@@ -521,9 +598,51 @@ def main():
                         help="تقرير الأداء (افتراضياً آخر 7 أيام)")
     parser.add_argument("--pair-token", metavar="الرمز", dest="pair_token",
                         help="إقران الوكيل بتطبيق إيكو: انسخ الرمز من شاشة التطبيق ثم نفّذ هذا مرة واحدة")
+    parser.add_argument("--asr-engine", metavar="المحرك", dest="asr_engine",
+                        choices=["termux", "vosk", "whisper", "auto"],
+                        help="محرك التعرف للصوت لهذه الجلسة: termux|vosk|whisper|auto (مع --listen)")
+    parser.add_argument("--asr-status", action="store_true", dest="asr_status",
+                        help="حالة محركات التعرف (جاهزية كل محرك وأسبابه) ثم خروج")
+    parser.add_argument("--stt-probe", action="store_true", dest="stt_probe",
+                        help="اكتشاف دعم -l في termux-speech-to-text وطباعة الأمر النهائي")
+    parser.add_argument("--asr-test", type=int, nargs="?", const=5, metavar="عدد", dest="asr_test",
+                        help="قياس محركات التعرف على أوامرك الحقيقية: دقة + زمن (M1)")
     args = parser.parse_args()
 
     learning.init()
+
+    # M1 — محرك الصوت: تجاوز مؤقت لهذه الجلسة (قبل أي استخدام للصوت)
+    if args.asr_engine:
+        security.CONFIG.setdefault("asr", {})["engine"] = args.asr_engine
+        print("محرك التعرف لهذه الجلسة: " + args.asr_engine)
+
+    # M1 — حالة محركات التعرف
+    if args.asr_status:
+        print("محركات التعرف على الكلام:")
+        for name, ok, why in asr.engines_status():
+            print("  {:<10} [{}] {}".format(name, "جاهز" if ok else "غير متاح", why))
+        cfg_engine = asr.asr_config().get("engine", "termux")
+        print("المضبوط في config.json: {}".format(cfg_engine))
+        summary = asr.load_results()
+        for name, r in summary.items():
+            print("  آخر قياس {}: دقة {:.0%} — زمن {}ms ({} عبارة)".format(
+                name, r.get("accuracy", 0), r.get("latency_ms", 0), r.get("n", 0)))
+        return
+
+    # M1 — اكتشاف دعم -l في محرك termux (يطبع النتيجة واللغة المستخدمة)
+    if args.stt_probe:
+        supported = asr.probe_stt_flags(force=True)
+        print("termux-speech-to-text يدعم تحديد اللغة (-l): " + ("نعم" if supported else "لا"))
+        print("الأمر النهائي المستخدم: " + " ".join(asr.termux_command()))
+        if not supported:
+            print("بدائل: ثبّت «termux_language_args» يدوياً في config إن عرفت وسائط ثنائيك،")
+            print("أو استخدم محرك vosk/whisper (انظر README — قسم الصوت).")
+        return
+
+    # M1 — قياس المحركات على أوامرك الحقيقية
+    if args.asr_test is not None:
+        run_asr_test(n=args.asr_test)
+        return
 
     # الإقران مع التطبيق (الوحدة 0): يخزن الرمز في ~/eiko/secrets.json (خارج git)
     # ثم يتحقق فوراً أن التطبيق يقبله.

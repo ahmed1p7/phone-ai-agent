@@ -13,5 +13,15 @@
   "local_vision_mmproj": "/sdcard/Eiko/models/mmproj-qwen2-vl-2b.gguf",
   "llama_server_cmd": "llama-server",
   "llama_port_text": 8081,
-  "llama_port_vision": 8082
+  "llama_port_vision": 8082,
+
+  "asr": {
+    "engine": "termux",
+    "language": "ar",
+    "termux_language_args": null,
+    "vosk_model": "/sdcard/Eiko/models/vosk-ar-0.15",
+    "whisper_model": "/sdcard/Eiko/models/ggml-base.bin",
+    "cooldown_s": 1.2,
+    "cooldown_max_s": 6.0
+  }
 }

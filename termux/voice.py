@@ -11,43 +11,48 @@
    https://f-droid.org/packages/com.termux.api/
 2) تثبيت الحزمة داخل Termux:  pkg install termux-api
 3) منح تطبيق Termux:API صلاحية الميكروفون عند أول استخدام.
-4) لكي يُتعرَّف على الكلام العربي: يجب أن تكون لغة لوحة المفاتيح/الإدخال في
-   الهاتف عربية (التعرف يستخدم محرك جوجل للكلام بلغة الجهاز الحالية).
+
+M1 — توجيه اللغة والمحركات (انظر asr.py):
+- يكتشف إيكو مرة واحدة إن كان termux-speech-to-text يدعم -l ثم يمرر
+  لغة التعرف تلقائياً (افتراضياً العربية) — لم تعد بحاجة لتحويل لوحة
+  المفاتيح إلى العربية قبل كل أمر صوتي (وإن لم يدعمه: جرّب --stt-probe
+  وثبّت الوسائط يدوياً في config، أو استخدم محرك vosk/whisper).
 """
 import re
 import shutil
 import subprocess
+import time
 
+import asr
 from matcher.normalize import normalize
 
 # كلمات التنبيه (تُقارن بعد التطبيع العربي — فتشمل يا إيكو/ايكو/إيكو)
 WAKE_WORDS = ("يا ايكو", "يايكو", "ايكو", "يا echo", "echo")
+
+# كلمات إنهاء جلسة الاستماع
+STOP_WORDS = ("توقف", "خروج", "انهاء", "إيقاف", "ايقاف")
 
 
 def _termux_api_available():
     return shutil.which("termux-speech-to-text") is not None
 
 
-def listen_once(timeout=90):
+def listen_once(timeout=90, language=None):
     """
-    يفتح نافذة التعرف على الكلام وينتظر حتى تتكلم، ثم يرجع النص.
+    نافذة استماع واحدة بالمحرك المضبوط في config (termux|vosk|whisper|auto).
+    M1: توجيه اللغة — يمرر -l للمحرك إن كان يدعمه (اكتشاف مرة واحدة)،
+    فتُعرَف «افتح الكاميرا» صحاً حتى لو كانت لوحة مفاتيح الجهاز إنجليزية.
     يرجع نصاً فارغاً عند الفشل أو الإلغاء.
     """
-    if not _termux_api_available():
-        print("تنبيه: Termux:API غير مثبت — نفّذ: pkg install termux-api")
-        print("وثبّت تطبيق Termux:API من F-Droid، وامنحه صلاحية الميكروفون.")
+    engine, note = asr.resolve()
+    if engine is None:
+        print("تنبيه: لا محرك صوت متاح — " + (note or ""))
+        print("ثبّت تطبيق Termux:API من F-Droid ثم: pkg install termux-api")
         return ""
+    if note:
+        print("الصوت: " + note)
     try:
-        out = subprocess.run(
-            ["termux-speech-to-text"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        return (out.stdout or "").strip()
-    except FileNotFoundError:
-        print("تنبيه: أمر termux-speech-to-text غير موجود — pkg install termux-api")
-        return ""
+        return (engine.transcribe(timeout=timeout, language=language) or "").strip()
     except subprocess.TimeoutExpired:
         return ""
     except Exception as e:
@@ -81,6 +86,36 @@ def listen_command(timeout=90):
     if not raw:
         return None
     return extract_command(raw)
+
+
+def listen_loop(wake=True, handle_command=None, cooldown_base=None, cooldown_cap=None):
+    """
+    M1 — حلقة الاستماع المهذبة (البديل البنيوي عن while-True):
+    - بعد كل نافذة فارغة تهدئة قصيرة تتزايد (سقف 6 ثوان) — فلا يعود
+      الميكروفون «يومض» بفتح نوافذ التعرف المتتالي بلا توقف.
+    - تُصفر التهدئة فور سماع أي كلام.
+    - ترجع عند كلمة التوقف (توقف/خروج/إنهاء) أو إذا رجع handle_command القيمة False.
+    يرجع عدد الأوامر المنفذة.
+    """
+    cfg = asr.asr_config()
+    base = cooldown_base if cooldown_base is not None else float(cfg.get("cooldown_s", 1.2))
+    cap = cooldown_cap if cooldown_cap is not None else float(cfg.get("cooldown_max_s", 6.0))
+    handle_command = handle_command or (lambda text: None)
+    empty = 0
+    executed = 0
+    while True:
+        text = listen_command() if wake else (listen_once() or None)
+        if text:
+            empty = 0
+            print("سمعت: " + text)
+            if any(w in text for w in STOP_WORDS):
+                return executed
+            if handle_command(text) is False:
+                return executed
+            executed += 1
+        else:
+            empty += 1
+            time.sleep(asr.next_backoff(empty, base=base, cap=cap))
 
 
 def speak(text, language="ar"):

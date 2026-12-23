@@ -232,15 +232,50 @@ python train.py stats                         # إحصائيات التدريب
 
 ---
 
-# الصوت (الخطوة 7)
+# الصوت (M1 — محركات التعرف وتوجيه اللغة)
 
 ```bash
-python eiko.py --listen        # وضع كلمة التنبيه: «يا إيكو افتح الكاميرا»
-python eiko.py --listen --no-wake   # كل كلامك أمر مباشرة
+python eiko.py --listen                     # «يا إيكو افتح الكاميرا» — بمحرك config (الافتراضي termux)
+python eiko.py --listen --no-wake           # كل كلامك أمر مباشرة
+python eiko.py --listen --asr-engine whisper   # نفس الجلسة بمحرك whisper مؤقتاً
+python eiko.py --asr-status                  # جاهزية المحركات الثلاثة + أسباب غياب أي منها
+python eiko.py --stt-probe                   # هل يدعم termux-speech-to-text خيار اللغة -l؟
+python eiko.py --asr-test                    # قياس الدقة والزمن على أوامرك الحقيقية
 ```
 
-- المتطلبات: تطبيق **Termux:API** من F-Droid + `pkg install termux-api` + صلاحية الميكروفون.
-- لكي يتعرّف على العربية: لغة الإدخال في الهاتف يجب أن تكون عربية أثناء الكلام.
+**توجيه اللغة (إصلاح «افتح الكاميرا» تُسمع start camera):**
+- يكتشف إيكو **مرة واحدة** (ويخزنها) إن كان `termux-speech-to-text` يدعم `-l`،
+  ثم يمرر لغة التعرف تلقائياً (الافتراضي `ar` من config.json) — لم تعد بحاجة
+  لتحويل لوحة المفاتيح إلى العربية قبل كل أمر صوتي.
+- إن لم يدعمه ثناؤك: `--stt-probe` يطبع النتيجة، وثبّت الوسائط يدوياً في
+  config.json (`asr.termux_language_args`)، أو استخدم محركاً آخر أدناه.
+
+**حلقة الاستماع المهذبة (إصلاح «الميكروفون يشتعل وينطفئ»):**
+- بعد كل نافذة فارغة **تهدئة تتزايد** (1.2s → سقف 6s) بين النوافذ — لا
+  فتح نوافذ تعرف متتالية بلا توقف. تُصفر فور سماع أي كلام.
+
+**المحركات** (الضبط في `config.json` ← `"asr": {"engine": ...}`):
+
+| المحرك | القوة | المتطلب |
+|---|---|---|
+| `termux` (افتراضي) | سرعة + بلا تثبيت | Termux:API فقط |
+| `vosk` | دقة عربية أفضل offline | `pip install vosk` + نموذج في `/sdcard/Eiko/models/vosk-ar-0.15` |
+| `whisper` (whisper.cpp) | **الجملة المختلطة عربي/إنجليزي** | بناء whisper.cpp في Termux + نموذج ggml |
+| `auto` | يختار الأفضل من آخر نتائج `--asr-test` | القياس يقرر — لا التخمين |
+
+قياس حقيقي على 20 من أوامرك (`--asr-test 5` يبدأ بخمس عبارات): الدقة بعد
+التطبيع العربي + الزمن لكل محرك، والنتائج في `/sdcard/Eiko/asr_test.json`.
+
+بناء whisper.cpp في Termux (اختياري — للجمل المختلطة):
+```bash
+pkg install -y git cmake clang
+git clone https://github.com/ggerganov/whisper.cpp ~/whisper.cpp
+cd ~/whisper.cpp && cmake -B build && cmake --build build -j4
+cp build/bin/whisper-cli $PREFIX/bin/
+# نموذج متعدد اللغات (يغطي العربية) — مثال ggml-base.bin من releases على GitHub
+# ضعه في /sdcard/Eiko/models/ggml-base.bin (نفس المسار في config.json)
+```
+
 - ينطق النتائج بـ `termux-tts-speak` والإشعارات بعنوان «إيكو».
 - قل «توقف» لإنهاء وضع الاستماع.
 
