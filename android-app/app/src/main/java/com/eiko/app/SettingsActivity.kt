@@ -33,9 +33,10 @@ class SettingsActivity : AppCompatActivity() {
                 snapped.toInt()
 
         val hours = UpdateScheduler.intervalHours(this)
-        frequencySlider.value = hours.coerceIn(
+        val hoursF = hours.toFloat().coerceIn(
             UpdateConfig.MIN_INTERVAL_HOURS.toFloat(), UpdateConfig.MAX_INTERVAL_HOURS.toFloat())
-        frequencyValue.text = hours.toString() + "h"
+        frequencySlider.value = hoursF
+        frequencyValue.text = hoursF.toInt().toString() + "h"
 
         // التغييرات تُحفظ فوراً — الحساسية عبر دالة الخدمة نفسها (مفتاح واحد مضمون)
         sensitivitySlider.addOnChangeListener { _, value, fromUser ->
