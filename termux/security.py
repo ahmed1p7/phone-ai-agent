@@ -76,6 +76,8 @@ DEFAULTS = {
     # M2 — الوكيل الدائم: منفذ نقطة نهاية الأوامر وحد كتم الصوت للبطارية
     "daemon_port": 8090,
     "voice_battery_min": 15,
+    # M4 — أسماء بديلة للتطبيقات (عربي↔حزمة) للمطابقة الأسرع والأدق
+    "apps_aliases": {},
 }
 
 
@@ -141,16 +143,18 @@ def _app_in_list(app_query, app_list):
 def check_app(app_query):
     """
     فحص فتح تطبيق. يرجع (القرار, السبب).
-    - قائمة المحمية (بنوك/محافظ) أو الممنوعة → رفض فوري.
+    - قائمة الممنوعة → رفض فوري.
+    - المحروسة (بنوك/محافظ — protected_apps أو فئة banking من سجل M4) →
+      تأكيد صوتي إلزامي (ask) + تسجيل — لا رفض قاطعاً: تفتحها أنت بكلمة نعم.
     - القائمة البيضاء فارغة → سماح.
     - القائمة البيضاء ممتلئة والتطبيق خارجها → طلب تأكيد.
     """
-    hit = _app_in_list(app_query, CONFIG.get("protected_apps", []))
-    if hit:
-        return "deny", "التطبيق «{}» محمي (في قائمة protected_apps)".format(app_query)
     hit = _app_in_list(app_query, CONFIG.get("blocked_apps", []))
     if hit:
         return "deny", "التطبيق «{}» في القائمة الممنوعة".format(app_query)
+    if is_protected(app_query):
+        return "ask", "التطبيق «{}» محروس (بنك/محفظة) — يلزم تأكيدك الصوتي لفتحه، " \
+               "ولن تُلتقط شاشته ولن يُكتب داخله".format(app_query)
     allowed = CONFIG.get("allowed_apps", [])
     if allowed:
         hit = _app_in_list(app_query, allowed)
@@ -160,14 +164,39 @@ def check_app(app_query):
     return "allow", ""
 
 
-def check_action(action, args):
+def is_protected(app_query):
+    """
+    هل التطبيق محروس؟ قائمة protected_apps اليدوية + فئة banking من سجل
+    التطبيقات (M4 — تصنيف تلقائي للبنوك والمحافظ) + الحزم المسجلة محروسة.
+    """
+    if _app_in_list(app_query, CONFIG.get("protected_apps", [])):
+        return True
+    try:
+        import app_registry
+        if app_registry.is_protected_category(
+                app_registry.categorize(str(app_query), "")):
+            return True
+        if str(app_query) in app_registry.list_protected():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def check_action(action, args, active_package=None):
     """
     فحص إجراء أثناء التنفيذ. يرجع (القرار, السبب).
+    M4 — داخل تطبيق محروس (بنك/محفظة): لا لقطات شاشة ولا كتابة أبداً.
     """
     args = args or {}
     if action == "open_app":
         app = args.get("app", args.get("package", ""))
         return check_app(str(app))
+    if active_package and is_protected(active_package):
+        if action in ("screenshot",):
+            return "deny", "لا لقطات شاشة داخل تطبيق محروس ({})".format(active_package)
+        if action == "type":
+            return "deny", "لا كتابة داخل تطبيق محروس ({})".format(active_package)
     if action == "type":
         text = str(args.get("text", ""))
         for word in CONFIG.get("confirm_words", []):

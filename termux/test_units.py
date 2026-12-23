@@ -34,6 +34,7 @@ import voice
 import brain
 import paths
 import asr
+import app_registry
 import daemon
 
 PASSED = 0
@@ -215,10 +216,10 @@ decision2, _ = security.check_command("افتح إنستغرام")
 assert decision2 == "allow"
 decision3, reason3 = security.check_command("فرمت الهاتف")
 assert decision3 == "deny", "يجب رفض أمر الفرمت"
-# التطبيقات المحمية (بنوك/محافظ) — منع فوري
+# التطبيقات المحروسة (بنوك/محافظ) — M4: تأكيد صوتي إلزامي للفتح (لا رفض قاطعاً)
 security.CONFIG["protected_apps"] = ["com.bank.app"]
 d4, _ = security.check_action("open_app", {"app": "com.bank.app"})
-assert d4 == "deny", "التطبيق المحمي يجب أن يُرفض"
+assert d4 == "ask", "التطبيق المحروس يجب أن يطلب تأكيداً إلزامياً: {}".format(d4)
 d5, _ = security.check_action("open_app", {"app": "com.whatsapp"})
 assert d5 == "allow"
 ok("الأمان: تأكيد + رفض + تطبيقات محمية")
@@ -517,6 +518,83 @@ try:
 finally:
     asr.transcribe_file = _orig_tf
 ok("أمر صوتي عبر POST /command (M3)", "فُك الصوت ونُفذ كنص + النص له الأولوية")
+
+# ٢٩) M4 — التصنيف التلقائي للتطبيقات (بنوك=محروس، رسائل، وسائط، إعدادات...)
+assert app_registry.categorize("com.whatsapp", "واتساب") == "messaging"
+assert app_registry.categorize("com.android.settings", "الإعدادات") == "settings"
+assert app_registry.categorize("com.abc.bank.app", "أي شيء") == "banking"
+assert app_registry.categorize("com.sec.android.app.camera", "الكاميرا") == "media"
+assert app_registry.categorize("com.unknown.thing", "غريب") == "other"
+assert app_registry.is_protected_category("banking") is True
+assert app_registry.is_protected_category("media") is False
+ok("التصنيف التلقائي للتطبيقات (M4)", "بنك/محفظة = محروس تلقائياً")
+
+# ٣٠) M4 — السجل: تحديث + تغيّر إصدار → مسارات «تحتاج مراجعة» (لا حذف) + إثراء
+app_registry.DB_PATH = os.path.join(TEST_DATA, "apps.db")
+app_registry.init()
+_apps_in = [
+    {"app": "واتساب", "package": "com.whatsapp", "vc": 10},
+    {"app": "Instagram", "package": "com.instagram.android", "vc": 200},
+]
+_st = app_registry.refresh(_apps_in, force=True)
+assert _st["total"] == 2 and _st["version_changed"] == 0
+_tid = trajectory_db.save_trajectory(
+    "فتح واتساب",
+    [{"action": "open_app", "args": {"app": "com.whatsapp"}}],
+    source="demo")
+_st2 = app_registry.refresh(
+    [{"app": "واتساب", "package": "com.whatsapp", "vc": 11}], force=True)
+assert _st2["version_changed"] == 1, _st2
+_trajs = trajectory_db.list_trajectories()
+_row = [t for t in _trajs if t["id"] == _tid][0]
+assert _row["needs_review"] is True, "تحديث واتساب يجب أن يعلّم مساره للمراجعة"
+_enriched = app_registry.enrich(_apps_in)
+assert any(a.get("app") == "انستا" and a.get("package") == "com.instagram.android"
+           for a in _enriched), "الإثراء يضيف الأسماء البديلة من config"
+ok("سجل التطبيقات (M4)", "إصدار جديد → مسار تحتاج مراجعة + إثراء الأسماء البديلة")
+
+# ٣١) M4 — مطابقة اسم التطبيق وكشف الغموض (تطابقان متقاربان → اسأل)
+_pkg, _sc = app_registry.resolve("واتساب", _apps_in)
+assert _pkg == "com.whatsapp" and _sc >= 0.45
+_pkg_none, _empty = app_registry.resolve("شيء غير موجود إطلاقاً", _apps_in)
+assert _pkg_none is None and _empty == []
+_two = [{"app": "Chrome", "package": "com.android.chrome"},
+        {"app": "Chromex", "package": "com.chromex.app"}]
+_pkg_amb, _cands = app_registry.resolve("chrom", _two)
+assert _pkg_amb is None and len(_cands) == 2, (_pkg_amb, _cands)
+ok("مطابقة التطبيق + كشف الغموض (M4)", "تطابقان متقاربان → سؤال «أيهما تقصد؟»")
+
+# ٣٢) M4 — قدرات الواجهة من شجرة العناصر (بحث/إدخال/قوائم/إرسال/WebView)
+_caps = app_registry.analyze_capabilities({
+    "ui_tree": [
+        {"cls": "EditText", "res": "search_bar", "editable": True},
+        {"cls": "RecyclerView"},
+        {"cls": "Button", "text": "إرسال", "clickable": True},
+        {"cls": "WebView"},
+        {"cls": "ImageView"},
+    ]})
+assert _caps["search_field"] is True
+assert _caps["input_fields"] == 1
+assert _caps["lists"] == 1
+assert _caps["send_buttons"] == 1
+assert _caps["webview"] is True and _caps["canvas"] is False
+app_registry.record_capabilities("com.whatsapp", {"ui_tree": []})
+assert app_registry.get_capabilities("com.whatsapp")["input_fields"] == 0
+ok("قدرات الواجهة من الشجرة (M4)", "بحث/إدخال/قائمة/إرسال/WebView")
+
+# ٣٣) M4 — الحماية داخل التطبيقات المحروسة: لا لقطات ولا كتابة
+security.CONFIG["protected_apps"] = ["com.bank.app"]
+_d_open, _ = security.check_action("open_app", {"app": "com.bank.app"})
+assert _d_open == "ask"
+_d_shot, _ = security.check_action("screenshot", {}, active_package="com.bank.app")
+assert _d_shot == "deny"
+_d_type, _ = security.check_action("type", {"text": "سلام"}, active_package="com.bank.app")
+assert _d_type == "deny"
+_d_tap, _ = security.check_action("tap", {"x": 1, "y": 2}, active_package="com.bank.app")
+assert _d_tap == "allow"
+_d_free, _ = security.check_action("type", {"text": "سلام"}, active_package="com.whatsapp")
+assert _d_free == "allow" or _d_free == "ask"  # خارج المحروس: القواعد العامة فقط
+ok("الحماية داخل التطبيقات المحروسة (M4)", "لا لقطات ولا كتابة داخل بنك/محفظة")
 
 print()
 print("=" * 48)

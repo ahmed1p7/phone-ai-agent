@@ -48,6 +48,7 @@ import asr
 import brain
 import daemon
 import executor
+import app_registry
 import learning
 import local_models
 import pattern_detector
@@ -89,7 +90,9 @@ def _apps_line():
 
 def _execute(action, args, confirm_fn=None):
     """تنفيذ إجراء واحد بعد فحصه أمنياً (تأكيد/رفض عند الخطورة)"""
-    decision, reason = security.check_action(action, args)
+    # M4 — نمرر التطبيق النشط حتى تُمنع اللقطات/الكتابة داخل التطبيقات المحروسة
+    decision, reason = security.check_action(
+        action, args, active_package=phone.LAST_ACTIVE_PACKAGE)
     if decision == "deny":
         print("   مرفوض أمنياً: " + reason)
         return {"ok": False, "error": "ممنوع: " + reason}
@@ -101,7 +104,15 @@ def _execute(action, args, confirm_fn=None):
         if not ok:
             print("   رفض المستخدم الإجراء.")
             return {"ok": False, "error": "رفض المستخدم"}
-    return phone.do(action, args)
+    res = phone.do(action, args)
+    # M4 — تتبع آخر استخدام للتطبيق المفتوح (ترتيب مطابقة أفضل)
+    if res.get("ok") and action == "open_app":
+        try:
+            app_registry.update_last_used(
+                str(args.get("app", args.get("package", "")) or ""))
+        except Exception:
+            pass
+    return res
 
 
 def _capture_masked():
@@ -123,6 +134,16 @@ def _capture_masked():
             path = None
         return b64, path
     return None, None
+
+
+def _screen_and_record():
+    """M4 — قراءة الشاشة وتسجيل قدرات التطبيق الحالي (مرة لكل تغيّر)"""
+    scr = phone.screen()
+    try:
+        app_registry.record_capabilities(phone.LAST_ACTIVE_PACKAGE, scr)
+    except Exception:
+        pass
+    return scr
 
 
 def _layer_status():
@@ -275,7 +296,7 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             print("إعادة الخطوات المحفوظة فوراً بدون أي نموذج...")
             ok, executed, failures = executor.run_saved(
                 match, lambda a, b: _execute(a, b, confirm_fn),
-                lambda: phone.screen(), verbose=verbose,
+                _screen_and_record, verbose=verbose,
             )
             ms_a = (time.time() - t_a) * 1000
             learning.record_run(match["id"], ok)
@@ -308,6 +329,20 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     except Exception:
         pass
 
+    # M4 — سجل التطبيقات: تحديث (كل 24 ساعة أو عند تغيّر إصدار) + إثراء الأسماء البديلة
+    try:
+        app_registry.refresh(apps_list)
+        apps_list = app_registry.enrich(apps_list)
+    except Exception:
+        pass
+
+    # M4 — غموض اسم التطبيق (تطابقان متقاربان): اسأل «أيهما تقصد؟» قبل التخطيط
+    proceed, filtered_apps = _resolve_open_apps(task, apps_list, confirm_fn)
+    if not proceed:
+        return {"success": False, "summary": "لم يُحدد التطبيق — أعد الأمر باسم أوضح"}
+    if filtered_apps is not None:
+        apps_list = filtered_apps
+
     # ============ (ب) شجرة العناصر + بحث نصي — الهدف 50-200ms ============
     t_b = time.time()
     steps = planner.plan(task, screen, apps_list)
@@ -317,7 +352,7 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             print("    → {} {}".format(s["action"], json.dumps(s.get("args", {}), ensure_ascii=False)))
         ok, executed, failures = executor.run_steps(
             steps, lambda a, b: _execute(a, b, confirm_fn),
-            lambda: phone.screen(), verbose=verbose,
+            _screen_and_record, verbose=verbose,
         )
         ms_b = (time.time() - t_b) * 1000
         performance.log_run(task, "ب", ms_b, ok, len(executed))
@@ -429,6 +464,64 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     print("  python train.py demo \"" + task + "\"")
     _record_failure(task)
     return {"success": False, "summary": "لم تنجح أي طبقة — علّمني المهمة", "steps": []}
+
+
+def _resolve_open_apps(task, apps_list, confirm_fn=None):
+    """
+    M4 — كشف الغموض في أسماء التطبيقات قبل التنفيذ:
+    إن طابق الأمر تطبيقين متقاربين (مثل «نت») نسأل «أيهما تقصد؟» ونستمع
+    للجواب، ثم نستبعد المنافس من القائمة حتى تنجح مطابقة الطبقة (ب).
+    يرجع (المضي؟, قائمة_مفلترة_أو_None).
+    """
+    try:
+        intents = planner.parse_steps(task)
+    except Exception:
+        return True, None
+    for step in intents:
+        if step.get("intent") != "open" or not step.get("value"):
+            continue
+        pkg, ambiguity = app_registry.resolve(step["value"], apps_list)
+        if pkg is None and ambiguity:
+            chosen = _ask_which_app(ambiguity, confirm_fn)
+            if not chosen:
+                return False, None
+            losers = [c.get("package") for c in ambiguity if c.get("package") != chosen.get("package")]
+            filtered = [a for a in apps_list if a.get("package") not in losers]
+            return True, filtered
+    return True, None
+
+
+def _ask_which_app(candidates, confirm_fn=None):
+    """M4 — سؤال صوتي «أيهما تقصد؟» والاستماع للاختيار (أو إدخال نصي)"""
+    names = [str(c.get("app") or c.get("package")) for c in candidates]
+    question = "أيهما تقصد؟ {} أو {}. قل اسم أحدهما".format(names[0], names[1])
+    print(question)
+    voice.speak(question)
+    answer = ""
+    try:
+        answer = voice.listen_once(timeout=30) or ""
+    except Exception:
+        pass
+    if not answer:
+        try:
+            answer = input("أجب باسم التطبيق ({} أو {}): ".format(names[0], names[1])).strip()
+        except Exception:
+            return None
+    from matcher import normalize, similarity
+    nans = normalize(answer)
+    best, best_score = None, 0.0
+    for c in candidates:
+        name = str(c.get("app") or c.get("package"))
+        score = max(similarity(nans, normalize(name)),
+                    similarity(nans, str(c.get("package", ""))))
+        if score > best_score:
+            best, best_score = c, score
+    if best is not None and best_score >= 0.4:
+        print("الاختيار: {}".format(best.get("app") or best.get("package")))
+        return best
+    print("لم أعرف اختيارك — أعد الأمر باسم أوضح.")
+    voice.speak("لم أعرف اختيارك. أعد الأمر باسم أوضح.")
+    return None
 
 
 def _promote_and_suggest():
@@ -733,6 +826,26 @@ def wake_calibrate():
               " — يجب أن تكون خدمة كلمة التنبيه مشغّلة (شغّلها من زر الشاشة الرئيسية أولاً).")
 
 
+def apps_status_print():
+    """M4 — ملخص سجل التطبيقات"""
+    st = app_registry.summary()
+    print("سجل التطبيقات (M4): {} تطبيقاً".format(st.get("total", 0)))
+    for cat, n in (st.get("categories") or {}).items():
+        print("  {:<12} {}".format(cat, n))
+    prot = st.get("protected", [])
+    if prot:
+        print("المحروسة (تأكيد إلزامي للفتح + لا لقطات/كتابة داخلها): " + "، ".join(prot))
+    else:
+        print("المحروسة: لا شيء (البنوك تُكتشف تلقائياً عند تحديث السجل)")
+    try:
+        from training import trajectory_db
+        print("مسارات تحتاج مراجعة (تحديث تطبيق): {}".format(
+            trajectory_db.stats().get("needs_review", 0)))
+    except Exception:
+        pass
+    print("لتحديث فوري: python eiko.py --apps-refresh")
+
+
 # ================= المحادثة النصية =================
 
 def interactive_mode(use_replay=True, verbose=False):
@@ -789,6 +902,10 @@ def main():
                         help="(M3) فحص خدمة كلمة التنبيه «يا إيكو» في التطبيق")
     parser.add_argument("--wake-calibrate", action="store_true", dest="wake_calibrate",
                         help="(M3) معايرة حد السكون من أرضية ضجيجك — لتحديد متى ينقطع تسجيل الأمر")
+    parser.add_argument("--apps-status", action="store_true", dest="apps_status",
+                        help="(M4) ملخص سجل التطبيقات: الفئات، المحروسة، مسارات تحتاج مراجعة")
+    parser.add_argument("--apps-refresh", action="store_true", dest="apps_refresh",
+                        help="(M4) تحديث سجل التطبيقات فوراً من الهاتف")
     args = parser.parse_args()
 
     learning.init()
@@ -846,6 +963,16 @@ def main():
         return
     if args.wake_calibrate:
         wake_calibrate()
+        return
+
+    # M4 — سجل التطبيقات
+    if args.apps_status:
+        apps_status_print()
+        return
+    if args.apps_refresh:
+        st = app_registry.refresh(force=True)
+        print("حدّثت السجل: {} تطبيقاً ({} محدثاً، {} تغيّر إصداره)".format(
+            st.get("total", 0), st.get("updated", 0), st.get("version_changed", 0)))
         return
 
     # الإقران مع التطبيق (الوحدة 0): يخزن الرمز في ~/eiko/secrets.json (خارج git)

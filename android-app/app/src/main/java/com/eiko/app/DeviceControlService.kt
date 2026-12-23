@@ -542,7 +542,7 @@ class DeviceControlService : AccessibilityService() {
 
     // ================= أدوات مساعدة =================
 
-    /** قائمة التطبيقات القابلة للفتح (اسم + حزمة) */
+    /** قائمة التطبيقات القابلة للفتح (اسم + حزمة + رقم الإصدار M4) */
     fun appsJson(): JSONObject {
         val pm = packageManager
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -553,6 +553,12 @@ class DeviceControlService : AccessibilityService() {
                 val o = JSONObject()
                 o.put("app", info.loadLabel(pm).toString())
                 o.put("package", info.activityInfo.packageName)
+                // M4 — رقم إصدار التطبيق: يكشف سجل الوكيل تحديثه فيعلّم مساراته
+                // «تحتاج مراجعة» (يحتاج QUERY_ALL_PACKAGES — موجودة)
+                o.put("vc", try {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(info.activityInfo.packageName, 0).versionCode
+                } catch (_: Exception) { 0 })
                 arr.put(o)
             } catch (_: Exception) {
             }

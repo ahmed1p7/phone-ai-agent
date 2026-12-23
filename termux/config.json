@@ -26,5 +26,14 @@
   },
 
   "daemon_port": 8090,
-  "voice_battery_min": 15
+  "voice_battery_min": 15,
+
+  "apps_aliases": {
+    "واتس": "com.whatsapp",
+    "انستا": "com.instagram.android",
+    "يوتيوب": "com.google.android.youtube",
+    "المتصفح": "com.android.chrome",
+    "الكاميرا": "com.sec.android.app.camera",
+    "الساعة": "com.sec.android.app.clockpackage"
+  }
 }

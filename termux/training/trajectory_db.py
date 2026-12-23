@@ -31,9 +31,15 @@ def init():
                 success INTEGER DEFAULT 1,
                 created REAL DEFAULT 0,
                 run_count INTEGER DEFAULT 0,
-                success_count INTEGER DEFAULT 0
+                success_count INTEGER DEFAULT 0,
+                needs_review INTEGER DEFAULT 0
             )"""
         )
+        # ترقية قواعد قديمة (M4): عمود مراجعة المسارات عند تحديث التطبيق
+        try:
+            c.execute("ALTER TABLE trajectories ADD COLUMN needs_review INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # العمود موجود أصلاً
         c.execute(
             """CREATE TABLE IF NOT EXISTS steps (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,13 +90,14 @@ def list_trajectories():
     init()
     with _conn() as c:
         rows = c.execute(
-            "SELECT id, task_name, source, success, created, run_count, success_count "
+            "SELECT id, task_name, source, success, created, run_count, success_count, needs_review "
             "FROM trajectories ORDER BY id DESC"
         ).fetchall()
     return [
         {
             "id": r[0], "task_name": r[1], "source": r[2], "success": bool(r[3]),
             "created": r[4], "run_count": r[5], "success_count": r[6],
+            "needs_review": bool(r[7] or 0),
         } for r in rows
     ]
 
@@ -159,5 +166,27 @@ def stats():
             "success_count * 1.0 / run_count > 0.95"
         ).fetchone()[0]
         fails = c.execute("SELECT COUNT(*) FROM failures").fetchone()[0]
+        try:
+            needs_review = c.execute(
+                "SELECT COUNT(*) FROM trajectories WHERE needs_review = 1").fetchone()[0]
+        except sqlite3.OperationalError:
+            needs_review = 0
     return {"trajectories": trajs, "demos": demos, "intensive_passed": runs,
-            "failure_records": fails}
+            "failure_records": fails, "needs_review": needs_review}
+
+
+def mark_needs_review(package):
+    """
+    M4 — تعليم مسارات تطبيق معين «تحتاج مراجعة» (عند تحديث التطبيق) — لا حذف:
+    أي مسار في خطواته open_app على هذه الحزمة (أو اسمها في الخطوات) يُعلَّم.
+    يرجع عدد المسارات المعلَّمة.
+    """
+    init()
+    marked = 0
+    with _conn() as c:
+        rows = c.execute("SELECT id, actions FROM trajectories").fetchall()
+        for traj_id, actions in rows:
+            if package and package in (actions or ""):
+                c.execute("UPDATE trajectories SET needs_review = 1 WHERE id = ?", (traj_id,))
+                marked += 1
+    return marked

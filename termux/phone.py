@@ -26,6 +26,10 @@ TIMEOUT_GET = 30     # ثانية
 TIMEOUT_POST = 60    # ثانية (لقطة الشاشة قد تحتاج وقتاً أطول قليلاً)
 TOKEN_HEADER = "X-Eiko-Token"
 
+# M4 — آخر تطبيق مفتوح (من آخر قراءة شجرة): تستعمله الفحوصات الأمنية
+# لمنع اللقطات والكتابة داخل التطبيقات المحروسة.
+LAST_ACTIVE_PACKAGE = ""
+
 
 def auth_headers(extra=None):
     """
@@ -97,8 +101,13 @@ def screen():
     قراءة شجرة عناصر الشاشة الحالية كـ JSON:
     {"ok", "ui_tree", "active_package", "activity", "size", "nodes", "count"}
     بلا أي صورة — الصورة طلب منفصل تماماً.
+    M4: نحدّث LAST_ACTIVE_PACKAGE (للحماية داخل التطبيقات المحروسة).
     """
-    return _get("/screen")
+    global LAST_ACTIVE_PACKAGE
+    res = _get("/screen")
+    if res.get("ok") and res.get("active_package"):
+        LAST_ACTIVE_PACKAGE = res.get("active_package")
+    return res
 
 
 def screenshot(mask=True, timeout=25):
