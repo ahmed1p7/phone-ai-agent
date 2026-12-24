@@ -127,6 +127,12 @@ class MainActivity : AppCompatActivity() {
         UpdateScheduler.schedule(this)
         checkForUpdates(false)
 
+        // الوحدة 1 — زر «تشغيل الوكيل» من إشعار فشل التسليم: افتح Termux وشغّل الوكيل
+        if (intent?.getBooleanExtra(TermuxLauncher.EXTRA_START, false) == true) {
+            WakeNotifier.cancel(this)
+            DeviceControlService.log("تشغيل الوكيل: ${TermuxLauncher.startAgent(this)}")
+        }
+
         refresh()
     }
 

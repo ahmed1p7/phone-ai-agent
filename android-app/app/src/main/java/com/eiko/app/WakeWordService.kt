@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -41,6 +42,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * تسجيل الأمر (حتى 8 ثوان، يتوقف بعد 1.5 ثانية سكون) → تسليمه لوكيل Termux
  * عبر POST http://127.0.0.1:8090/wake-command برمز الإقران (نقطة النهاية الموحدة للجسر M2/M3).
  *
+ * الوحدة 1 — إصلاح جذر «سمع كلمة التنبيه لكن الوكيل غير متصل»: التسليم يمر
+ * ببوابة صحة GET /health (بلا رمز، 500ms → 1s → 2s) ثم رمز طازج يُقرأ عند
+ * كل POST، وإعادة إرسال كل 3 ثوان حتى 30 ثانية، وفشل مصنَّف (ميت/401/404/5xx)
+ * بإشعار سبب محدد وزرّي [إعادة إرسال الأمر][تشغيل الوكيل] — القرارات النقية
+ * كلها في BridgeClient (مختبرة بلا شبكة)، هذه الخدمة تنفّذ فقط.
+ *
  * البوابات:
  *  - البطارية أقل من 15% → توقّف مؤقت عن الاستماع (استئناف تلقائي).
  *  - أثناء مكالمة هاتفية → توقّف مؤقت (لا يسمع مكالمتك).
@@ -62,7 +69,8 @@ class WakeWordService : Service() {
         const val CHANNEL_ID = "eiko_wake"
         const val NOTIFICATION_ID = 3
         const val ACTION_STOP = "com.eiko.app.action.WAKE_STOP"
-        const val TERMUX_COMMAND_URL = "http://127.0.0.1:8090/wake-command"
+        const val ACTION_RETRY_COMMAND = "com.eiko.app.action.WAKE_RETRY_COMMAND"
+        const val TERMUX_COMMAND_URL = BridgeClient.COMMAND_URL
 
         private const val PREFS = "eiko_prefs"
         private const val KEY_ENABLED = "wake_enabled"
@@ -188,6 +196,15 @@ class WakeWordService : Service() {
     val hits = AtomicInteger(0)
     val commandsSent = AtomicInteger(0)
 
+    // الوحدة 1 — آخر أمر لم يُسلَّم (لزر «إعادة إرسال الأمر» في إشعار الفشل)
+    @Volatile private var lastCommandText: String? = null
+    @Volatile private var lastCommandWav: ByteArray? = null
+    @Volatile private var delivering = false
+
+    /** رمز الإقران طازج دائماً: يُقرأ من SharedPreferences لحظة كل POST (لا نسخة onCreate) */
+    internal val tokenHolder = BridgeClient.TokenHolder { AuthToken.get(this) }
+    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
     private var wakeThread: Thread? = null
     @Volatile private var stopFlag = false
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -219,6 +236,13 @@ class WakeWordService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // الوحدة 1 — زر «إعادة إرسال الأمر» من إشعار فشل التسليم
+        if (ACTION_RETRY_COMMAND == intent?.action) {
+            WakeNotifier.cancel(this)
+            retryLastCommand()
+            return START_STICKY
+        }
+        registerTokenListener()
         if (wakeThread == null || wakeThread?.isAlive != true) {
             stopFlag = false
             wakeThread = Thread { wakeLoop() }.also { it.start() }
@@ -243,6 +267,14 @@ class WakeWordService : Service() {
         stopFlag = true
         current = null
         isRunning = false
+        // فك مستمع الرمز (الوحدة 1) — لا تسريبه مع إعادة تشغيل الخدمة
+        prefsListener?.let { l ->
+            try {
+                getSharedPreferences(AuthToken.PREFS_NAME, Context.MODE_PRIVATE)
+                    .unregisterOnSharedPreferenceChangeListener(l)
+            } catch (_: Exception) {}
+            prefsListener = null
+        }
         DeviceControlService.log("أُوقفت خدمة كلمة التنبيه")
         super.onDestroy()
     }
@@ -374,17 +406,14 @@ class WakeWordService : Service() {
             }
         }
 
-        // ٣) التسليم للوكيل الدائم في Termux
+        // ٣) التسليم للوكيل الدائم في Termux — ببوابات الوحدة 1:
+        //    بوابة صحة + رمز طازج + إعادة إرسال حتى 30 ثانية + إشعار بسبب محدد
         if (!text.isNullOrBlank() || wav != null) {
-            val res = postToTermux(text, wav)
-            if (res != null && res.optBoolean("ok", false)) {
+            if (deliverCommand(text, wav)) {
                 commandsSent.incrementAndGet()
                 DeviceControlService.log("كلمة التنبيه: سُلّم الأمر للوكيل ✓")
-            } else {
-                DeviceControlService.log(
-                    "كلمة التنبيه: الوكيل لم يقبل الأمر — تأكد: python eiko.py --daemon-start في Termux")
-                WakeNotifier.notifyAgentDown(this)
             }
+            // عند الفشل: الإشعار بسبب محدد صادر من داخل deliverCommand (لا رسالة عامة)
         }
         try { audioRecord.startRecording() } catch (_: Exception) {}
     }
@@ -469,36 +498,161 @@ class WakeWordService : Service() {
         }
     }
 
-    // ================= التسليم للوكيل =================
+    // ================= التسليم للوكيل (الوحدة 1 — إصلاح جذر «الوكيل غير متصل») =================
 
-    private fun postToTermux(text: String?, wav: ByteArray?): JSONObject? {
+    /**
+     * زر «إعادة إرسال الأمر» من إشعار الفشل — آخر أمر محفوظ بلا ازدواج تسليم.
+     */
+    private fun retryLastCommand() {
+        val text = lastCommandText
+        val wav = lastCommandWav
+        if (text.isNullOrBlank() && wav == null) {
+            DeviceControlService.log("إعادة الإرسال: لا أمر محفوظ حديثاً — قل «يا إيكو» ثم أمرك")
+            return
+        }
+        if (delivering) {
+            DeviceControlService.log("إعادة الإرسال: التسليم جارٍ الآن بالفعل")
+            return
+        }
+        Thread { deliverCommand(text, wav) }.also { it.start() }
+    }
+
+    /**
+     * التسليم ببوابات الوحدة 1 — القرارات كلها في BridgeClient.Delivery (نقية مختبرة):
+     * ١) بوابة الصحة أولاً: GET /health بلا رمز (فورية ثم 500ms → 1s → 2s).
+     * ٢) رمز إقران طازج يُقرأ قبل كل POST من SharedPreferences (لا نسخة قديمة).
+     * ٣) دورة إرسال كل 3 ثوان حتى 30 ثانية (الوكيل قد يُحيا خلالها من زر التشغيل).
+     * ٤) 401 → إعادة قراءة الرمز ومحاولة فورية واحدة ثم رسالة إقران صريحة.
+     * ٥) 404 → إيقاف فوري برسالة «حدّث الوكيل» (تطبيق حديث مع وكيل قديم).
+     * ٦) فشل كامل → إشعار «أمرك لم يصل» مع زرّي [إعادة إرسال الأمر][تشغيل الوكيل].
+     */
+    private fun deliverCommand(text: String?, wav: ByteArray?): Boolean {
+        lastCommandText = text
+        lastCommandWav = wav
+        delivering = true
+        val machine = BridgeClient.Delivery()
+        try {
+            val startedAt = SystemClock.elapsedRealtime()
+            var firstCycle = true
+            while (!stopFlag &&
+                   SystemClock.elapsedRealtime() - startedAt < BridgeClient.COMMAND_RETRY_WINDOW_MS &&
+                   machine.beginCycle()) {
+                // ١) بوابة الصحة: أول دورة بتراجع كامل (500ms → 1s → 2s) والبقية فحص سريع
+                val healthy = if (firstCycle) awaitHealthGate() else pingHealthOnce()
+                firstCycle = false
+                val res = if (healthy) postToTermux(text, wav)
+                          else BridgeClient.PostResult(BridgeClient.Outcome.Dead, null)
+                // ٢) قرار الآلة النقية بعد كل نتيجة
+                when (val action = machine.afterPost(res.outcome)) {
+                    is BridgeClient.Delivery.Action.Delivered -> {
+                        lastError = ""
+                        lastCommandWav = null   // نجح — حرّر الصوت المحفوظ
+                        return true
+                    }
+                    is BridgeClient.Delivery.Action.Abort -> {
+                        failDelivery(action.outcome)
+                        return false
+                    }
+                    BridgeClient.Delivery.Action.RetryNowWithFreshToken -> {
+                        // 401: أعد قراءة الرمز (ربما جُدِّد للتو) وأرسل فورية واحدة
+                        tokenHolder.invalidate()
+                        val quick = postToTermux(text, wav)
+                        when (val quickAction = machine.afterPost(quick.outcome)) {
+                            is BridgeClient.Delivery.Action.Delivered -> {
+                                lastError = ""
+                                lastCommandWav = null
+                                return true
+                            }
+                            is BridgeClient.Delivery.Action.Abort -> {
+                                failDelivery(quickAction.outcome)
+                                return false
+                            }
+                            else -> stopAwareSleep(BridgeClient.COMMAND_RETRY_DELAY_MS)
+                        }
+                    }
+                    BridgeClient.Delivery.Action.WaitAndPost ->
+                        stopAwareSleep(BridgeClient.COMMAND_RETRY_DELAY_MS)
+                }
+            }
+            failDelivery(BridgeClient.Outcome.Dead)
+            return false
+        } finally {
+            delivering = false
+        }
+    }
+
+    /** إشعار فشل التسليم بسبب محدد + أزرار الإصلاح (الوحدة 1) */
+    private fun failDelivery(outcome: BridgeClient.Outcome) {
+        lastError = BridgeClient.outcomeTitle(outcome)
+        DeviceControlService.log(
+            "كلمة التنبيه: $lastError — ${BridgeClient.outcomeDetail(outcome)}")
+        WakeNotifier.notifyCommandFailed(this, outcome)
+    }
+
+    /** فحص صحة واحد: GET /health بلا رمز — 200 = الوكيل حي (لا يرفضها الوكيل v7+) */
+    private fun pingHealthOnce(): Boolean = try {
+        val conn = URL(BridgeClient.HEALTH_URL).openConnection() as HttpURLConnection
+        conn.requestMethod = "GET"
+        conn.connectTimeout = 1500
+        conn.readTimeout = 1500
+        try { conn.responseCode == 200 } finally { conn.disconnect() }
+    } catch (_: Exception) { false }
+
+    /**
+     * بوابة الصحة قبل أول إرسال: محاولة فورية ثم 3 إعادات بتراجع 500ms → 1s → 2s —
+     * يغطي سيناريو «سامسونج أوقف الوكيل لحظة نطق كلمة التنبيه ثم يُحيا».
+     */
+    private fun awaitHealthGate(): Boolean {
+        if (pingHealthOnce()) return true
+        for (delay in BridgeClient.HEALTH_BACKOFF_MS) {
+            stopAwareSleep(delay)
+            if (stopFlag) return false
+            if (pingHealthOnce()) return true
+        }
+        return false
+    }
+
+    /** إرسال واحد إلى /wake-command — يرجع النتيجة مصنفة (لا استثناء مبتلع بلا سبب) */
+    private fun postToTermux(text: String?, wav: ByteArray?): BridgeClient.PostResult {
         var conn: HttpURLConnection? = null
         return try {
             val body = JSONObject()
             if (!text.isNullOrBlank()) body.put("text", text)
             if (wav != null) body.put("audio_base64_wav", Base64.encodeToString(wav, Base64.NO_WRAP))
             body.put("source", "wake")
-            conn = URL(TERMUX_COMMAND_URL).openConnection() as HttpURLConnection
+            conn = URL(BridgeClient.COMMAND_URL).openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
-            conn.connectTimeout = 5000
-            conn.readTimeout = 8000
+            conn.connectTimeout = 2500
+            conn.readTimeout = 6000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty(AuthToken.HEADER, AuthToken.get(this))
+            conn.setRequestProperty(AuthToken.HEADER, tokenHolder.current())
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            if (code == 401) {
-                JSONObject().put("ok", false).put("error", "الوكيل رفض رمز الإقران (401)")
-            } else if (code == 200) {
-                JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            } else {
-                JSONObject().put("ok", false).put("error", "HTTP $code من الوكيل")
-            }
-        } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", "لا يوجد وكيل: ${e.message}")
+            val respBody = if (code == 200)
+                conn.inputStream.bufferedReader().use { it.readText() } else null
+            BridgeClient.PostResult(BridgeClient.classify(code), respBody)
+        } catch (_: Exception) {
+            // لا اتصال أصلاً (الوكيل متوقف) — صنف Dead يفعّل إعادة المحاولة المجدولة
+            BridgeClient.PostResult(BridgeClient.Outcome.Dead, null)
         } finally {
             conn?.disconnect()
         }
+    }
+
+    /**
+     * مستمع تفضيلات (الوحدة 1): أي تغيير في ملف رمز الإقران يُبطل المخزون —
+     * فالطلب التالي يقرأ الرمز الجديد حتى لو تغيّر لحظة إرسال الطلب السابق.
+     */
+    private fun registerTokenListener() {
+        if (prefsListener != null) return
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            tokenHolder.invalidate()
+            DeviceControlService.log("جُدِّد رمز الإقران — سيُستخدم الرمز الجديد في الطلب التالي")
+        }
+        getSharedPreferences(AuthToken.PREFS_NAME, Context.MODE_PRIVATE)
+            .registerOnSharedPreferenceChangeListener(listener)
+        prefsListener = listener
     }
 
     // ================= المعايرة (POST /wake {"action":"calibrate"}) =================

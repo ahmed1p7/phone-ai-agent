@@ -21,6 +21,9 @@ object AuthToken {
     private const val KEY = "control_token"
     private const val TOKEN_BYTES = 32
 
+    /** الوحدة 1 — اسم ملف التفضيلات علني: مستمع خدمة كلمة التنبيه يراقبه لتجديد الرمز */
+    const val PREFS_NAME = PREFS
+
     /** يرجع الرمز الحالي، ويولّده ويخزنه مرة واحدة عند أول طلب له */
     fun get(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

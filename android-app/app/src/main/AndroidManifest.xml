@@ -10,6 +10,12 @@
     <!-- حتى يستطيع التطبيق فتح أي تطبيق بالاسم ومعرفة قائمة التطبيقات -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
+    <!-- الوحدة 1 — زر «تشغيل الوكيل» من إشعار فشل التسليم: أمر مباشر إلى خدمة
+         RUN_COMMAND في Termux. الصلاحية تُمنح مرة واحدة (انظر TermuxLauncher):
+         adb shell pm grant com.eiko.app com.termux.permission.RUN_COMMAND
+         وبدونها يبقى مسار الاحتياط: فتح Termux نفسه -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+
     <!-- العين الثانية (MediaProjection): خدمة أمامية لالتقاط الشاشة عند الضرورة فقط -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />

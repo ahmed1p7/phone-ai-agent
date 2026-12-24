@@ -89,13 +89,13 @@ class DeviceControlService : AccessibilityService() {
         if (WakeWordService.isEnabled(this)) {
             if (!WakeAudioPermission.granted(this)) {
                 log("كلمة التنبيه: صلاحية الميكروفون غير ممنوحة — افتح التطبيق واضغط زر التفعيل")
-                WakeNotifier.notifyAgentDown(this)
+                WakeNotifier.notifyWakeNeedsStart(this)
             } else try {
                 WakeWordService.requestStart(this)
                 log("كلمة التنبيه: بدأت تلقائياً مع خدمة التحكم")
             } catch (e: Exception) {
                 log("كلمة التنبيه: رفض النظام البدء من الخلفية — افتح التطبيق مرة لتفعيلها يدوياً")
-                WakeNotifier.notifyAgentDown(this)
+                WakeNotifier.notifyWakeNeedsStart(this)
             }
         }
     }
