@@ -850,8 +850,9 @@ def run_asr_test(n=5, engine_names=None):
 
 def daemon_mode():
     """
-    M2 — عملية الوكيل الدائم: يستقبل الأوامر من تطبيق إيكو عبر نقطة نهاية
-    محلية موثقة (POST /command برمز الإقران) وينفذها وينطق النتيجة.
+    M2 — عملية الوكيل الدائم: يستقبل الأوامر من تطبيق إيكو عبر نقطة النهاية
+    الموحدة الموثقة (POST /wake-command على 127.0.0.1:8090 برمز الإقران)
+    وينفذها وينطق النتيجة — ويُرجع ملخص التنفيذ للوكيل ليّرد به على أوضاع await.
     المشرف eiko-daemon.sh (بدأه --daemon-start) يمسك قفل الإيقاظ والإشعار
     المثبت مع زر الإيقاف وإعادة التشغيل التلقائية.
     """
@@ -866,7 +867,7 @@ def daemon_mode():
             print("إشارة إلغاء — سيتوقف عند أقرب خطوة.")
             voice.speak("سأوقف الأمر الحالي عند أقرب خطوة.")
             voice.notify("إلغاء: سيتوقف الأمر الحالي عند أقرب خطوة")
-            return
+            return "سأوقف الأمر الحالي عند أقرب خطوة"
         pct = daemon.battery_pct()
         speak_ok = not daemon.voice_paused(
             pct, threshold=int(security.CONFIG.get("voice_battery_min", 15)))
@@ -874,13 +875,14 @@ def daemon_mode():
             result = run_task(text, confirm_fn=_voice_confirm)
         except Exception as e:
             print("خطأ في تنفيذ الأمر الوارد: {}".format(e))
-            return
+            return "تعذر تنفيذ الأمر: {}".format(e)
         summary = result.get("summary", "انتهى")
         if speak_ok:
             voice.speak(summary)
         else:
             print("(الصوت مكتوم مؤقتاً — بطارية منخفضة، والنتيجة في الإشعار)")
         voice.notify("{}: {}".format(text, summary))
+        return summary
 
     port = int(security.CONFIG.get("daemon_port", 8090))
     daemon.run_daemon(_on_command, port=port)

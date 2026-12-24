@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * التدفق: تسمع «يا إيكو» (نموذج Vosk محلي بقائمة كلمات) → نغمة تأكيد →
  * تسجيل الأمر (حتى 8 ثوان، يتوقف بعد 1.5 ثانية سكون) → تسليمه لوكيل Termux
- * عبر POST http://127.0.0.1:8090/command برمز الإقران (نقطة نهاية M2).
+ * عبر POST http://127.0.0.1:8090/wake-command برمز الإقران (نقطة النهاية الموحدة للجسر M2/M3).
  *
  * البوابات:
  *  - البطارية أقل من 15% → توقّف مؤقت عن الاستماع (استئناف تلقائي).
@@ -62,7 +62,7 @@ class WakeWordService : Service() {
         const val CHANNEL_ID = "eiko_wake"
         const val NOTIFICATION_ID = 3
         const val ACTION_STOP = "com.eiko.app.action.WAKE_STOP"
-        const val TERMUX_COMMAND_URL = "http://127.0.0.1:8090/command"
+        const val TERMUX_COMMAND_URL = "http://127.0.0.1:8090/wake-command"
 
         private const val PREFS = "eiko_prefs"
         private const val KEY_ENABLED = "wake_enabled"

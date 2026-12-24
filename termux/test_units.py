@@ -7,6 +7,7 @@
 """
 import json
 import http.server
+import logging
 import os
 import signal
 import sys
@@ -449,15 +450,15 @@ def _post(url, data, token=None):
     except urllib.error.HTTPError as e:
         return e.code
 
-assert _post(_dbase + "/command", {"text": "افتح الكاميرا"}) == 401       # بلا رمز
-assert _post(_dbase + "/command", {"text": "افتح الكاميرا"}, token="WRONG") == 401
-assert _post(_dbase + "/command", {"text": "افتح الكاميرا"},
+assert _post(_dbase + "/wake-command", {"text": "افتح الكاميرا"}) == 401       # بلا رمز
+assert _post(_dbase + "/wake-command", {"text": "افتح الكاميرا"}, token="WRONG") == 401
+assert _post(_dbase + "/wake-command", {"text": "افتح الكاميرا", "await": True},
              token="daemon_unit0_token") == 200
-assert _got == ["افتح الكاميرا"]                                          # استُلم فوراً
-assert _post(_dbase + "/command", {"text": ""},
+assert _got == ["افتح الكاميرا"]                                          # استُلم ونُفذ (await=true)
+assert _post(_dbase + "/wake-command", {"text": ""},
              token="daemon_unit0_token") == 400                          # نص فارغ مرفوض
-_dsrv.shutdown()
-ok("بوابة الأوامر 401/200 + الاستلام (M2)", "POST /command برمز الإقران فقط")
+_dsrv.stop()
+ok("بوابة الأوامر 401/200 + الاستلام (M2)", "POST /wake-command برمز الإقران فقط")
 
 # ٢٧) M3 — تفريغ ملف صوتي بأول محرك ملفات متاح (محركات وهمية — termux يُتخطى)
 class _FakeFileEngine(object):
@@ -509,19 +510,20 @@ try:
     threading.Thread(target=_srv2.serve_forever, daemon=True).start()
     _base2 = "http://127.0.0.1:%d" % _srv2.server_address[1]
     # بلا نص لكن مع صوت → يُفك ويُستلم
-    assert _post(_base2 + "/command", {"audio_base64_wav": _audio_b64},
+    assert _post(_base2 + "/wake-command", {"audio_base64_wav": _audio_b64, "await": True},
                  token="daemon_unit0_token") == 200
     assert _got2 == ["افتح الكاميرا"], _got2
-    # لا نص ولا صوت → رفض
-    assert _post(_base2 + "/command", {}, token="daemon_unit0_token") == 400
+    # لا نص ولا صوت → رفض (مخطط ناقص)
+    assert _post(_base2 + "/wake-command", {}, token="daemon_unit0_token") == 400
     # النص إن وُجد يُقدَّم على الصوت (أسرع)
-    assert _post(_base2 + "/command", {"text": "افتح واتساب", "audio_base64_wav": _audio_b64},
+    assert _post(_base2 + "/wake-command", {"text": "افتح واتساب", "audio_base64_wav": _audio_b64,
+                                            "await": True},
                  token="daemon_unit0_token") == 200
     assert _got2[-1] == "افتح واتساب"
-    _srv2.shutdown()
+    _srv2.stop()
 finally:
     asr.transcribe_file = _orig_tf
-ok("أمر صوتي عبر POST /command (M3)", "فُك الصوت ونُفذ كنص + النص له الأولوية")
+ok("أمر صوتي عبر POST /wake-command (M3)", "فُك الصوت ونُفذ كنص + النص له الأولوية")
 
 # ٢٩) M4 — التصنيف التلقائي للتطبيقات (بنوك=محروس، رسائل، وسائط، إعدادات...)
 assert app_registry.categorize("com.whatsapp", "واتساب") == "messaging"
@@ -817,7 +819,7 @@ _base3 = "http://127.0.0.1:%d" % _srv3.server_address[1]
 import socket as _socket
 _sock = _socket.create_connection(("127.0.0.1", _srv3.server_address[1]), timeout=5)
 _sock.sendall(
-    b"POST /command HTTP/1.1\r\nHost: localhost\r\n"
+    b"POST /wake-command HTTP/1.1\r\nHost: localhost\r\n"
     b"X-Eiko-Token: daemon_unit0_token\r\n"
     b"Content-Type: application/json\r\n"
     b"Content-Length: 999999999\r\n\r\n"
@@ -826,9 +828,9 @@ _first = _sock.recv(4096).decode("utf-8", "replace")
 _sock.close()
 assert "400" in _first.split("\r\n")[0], _first
 # والطلب الطبيعي ما زال مقبولاً بعد الرفض
-assert _post(_base3 + "/command", {"text": "افتح الكاميرا"},
+assert _post(_base3 + "/wake-command", {"text": "افتح الكاميرا"},
              token="daemon_unit0_token") == 200
-_srv3.shutdown()
+_srv3.stop()
 ok("حد حجم جسم الطلب (الجزء 3)", "Content-Length فوق الحد → 400 فوري، والطبيعي يعمل")
 
 # ٤٩) الجزء 3 — مهلة القراءة ترجع خطأً مفهوماً لا استثناء يقطع المهمة
@@ -1061,6 +1063,120 @@ _res7 = whatsapp.handle("اقرأ آخر رسالة من أمي", phone=_FakeRea
                         confirm_fn=None, is_protected_fn=lambda p: True)
 assert "محروس" in _res7.get("summary", ""), _res7
 ok("مسار الإرسال الكامل بهاتف وهمي (الجزء 4)", "تأكيد حرفي + رابط رسمي + رفض/غموض/حد/فشل آمن")
+
+# ٦٣) الوكيل الجديد — فحص بلا رمز (/health و/ping) + المسار القديم 404 + إيقاف طارئ
+def _get_json(url, token=None):
+    headers = {"X-Eiko-Token": token} if token else {}
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode("utf-8") or "{}")
+        except Exception:
+            return e.code, {}
+
+_got4 = []
+_srv4 = daemon.make_server(lambda t: _got4.append(t), port=0)
+threading.Thread(target=_srv4.serve_forever, daemon=True).start()
+_base4 = "http://127.0.0.1:%d" % _srv4.server_address[1]
+# فحص سريع بلا رمز — أول ما يجربه --doctor والمستخدم يدوياً
+_c4, _j4 = _get_json(_base4 + "/health")
+assert _c4 == 200 and _j4.get("ok") is True and _j4.get("running") is True, (_c4, _j4)
+assert _j4.get("api") == daemon.API_VERSION and "port" in _j4, _j4
+_c4, _j4 = _get_json(_base4 + "/ping")
+assert _c4 == 200 and _j4.get("pong") is True and _j4.get("pid") == os.getpid(), (_c4, _j4)
+# المحميات تطلب رمز الإقران
+_c4, _j4 = _get_json(_base4 + "/status")
+assert _c4 == 401 and "unauthorized" in _j4.get("error", ""), (_c4, _j4)
+# المسار القديم /command → 404 JSON صريح (لا ردّ فراغ أبداً)
+_c4 = _post(_base4 + "/command", {"text": "افتح الكاميرا"}, token="daemon_unit0_token")
+assert _c4 == 404, _c4
+# /cancel: إلغاء الأمر الجاري بلمس ملف الإلغاء — بلا تنفيذ جديد
+cancel_mod.clear()
+_c4, _j4 = _get_json(_base4 + "/status", token="daemon_unit0_token")
+assert _c4 == 200 and _j4.get("ok") is True and _j4.get("api") == daemon.API_VERSION, (_c4, _j4)
+_c4 = _post(_base4 + "/cancel", {}, token="daemon_unit0_token")
+assert _c4 == 200, _c4
+assert cancel_mod.requested() is True, "لمس ملف الإلغاء لازم"
+cancel_mod.clear()
+# /shutdown: إيقاف نظيف — ملف التوقف + حدث الإشارة
+_c4 = _post(_base4 + "/shutdown", {}, token="daemon_unit0_token")
+assert _c4 == 200, _c4
+assert daemon.stop_requested() or daemon.TERM_EVENT.is_set(), "الإيقاف لم يُسجَّل"
+daemon.clear_stop()
+daemon.TERM_EVENT.clear()
+# /shutdown بلا رمز → 401 بلا أي أثر
+_c4 = _post(_base4 + "/shutdown", {})
+assert _c4 == 401, _c4
+assert not daemon.stop_requested(), "بلا رمز لا يجوز الإيقاف"
+_srv4.stop()
+ok("الجسر الموحد: /health //ping بلا رمز + 404 للمسار القديم + /cancel //shutdown (الوكيل)",
+   "فحص سريع للطبيب + كل الردود JSON + الإيقاف الطارئ برمز فقط")
+
+# ٦٤) الوكيل الجديد — عبارات إيقاف الجلسة و anti-loop والمخطط الصارم
+_got5 = []
+_srv5 = daemon.make_server(lambda t: _got5.append(t), port=0)
+threading.Thread(target=_srv5.serve_forever, daemon=True).start()
+_base5 = "http://127.0.0.1:%d" % _srv5.server_address[1]
+# عبارة إيقاف («توقف») → إلغاء فوري بلا تنفيذ أمر جديد
+_got5.clear()
+_r5 = _post(_base5 + "/wake-command", {"text": "توقف", "await": True},
+            token="daemon_unit0_token")
+assert _r5 == 200, _r5
+assert _got5 == [], _got5
+# نص فريد يتكرر حتى الحد (3) → الثالثة تُتجاهل (anti-loop: التطبيق يسمع نفسه)
+_UNIQUE = "افتح تطبيق الاختبار الفريد رقم خمسة"
+_r5 = _post(_base5 + "/wake-command", {"text": _UNIQUE, "await": True},
+            token="daemon_unit0_token")
+assert _r5 == 200, _r5
+_r5 = _post(_base5 + "/wake-command", {"text": _UNIQUE, "await": True},
+            token="daemon_unit0_token")
+assert _r5 == 200, _r5
+assert len(_got5) == 2, _got5                       # الاثنتان الأوليان نُفذتا
+_r5 = _post(_base5 + "/wake-command", {"text": _UNIQUE, "await": True},
+            token="daemon_unit0_token")
+assert _r5 == 200, _r5                              # الرد 200 لكن مع ignored
+assert len(_got5) == 2, "الرد الثالث يجب أن يُتجاهل (anti-loop)"      # لا تنفيذ ثالث
+# مخطط صارم: جسم ليس object → 400، و"text" ليس نصاً → 400
+assert _post(_base5 + "/wake-command", ["قائمة"], token="daemon_unit0_token") == 400
+assert _post(_base5 + "/wake-command", {"text": 42}, token="daemon_unit0_token") == 400
+assert _post(_base5 + "/wake-command", {"audio_base64_wav": 7}, token="daemon_unit0_token") == 400
+_srv5.stop()
+ok("عبارات الإيقاف وanti-loop والمخطط الصارم (الوكيل)",
+   "«توقف» يلغي بلا تنفيذ + التكرار الثالث يُتجاهل + المخطط الخاطئ 400")
+
+# ٦٥) الوكيل الجديد — أدوات نقية: السجل وفحص التطبيق وstop_process
+os.environ["EIKO_DAEMON_LOG"] = os.path.join(TEST_DATA, "daemon_test.log")
+try:
+    assert daemon.log_path() == os.environ["EIKO_DAEMON_LOG"], daemon.log_path()
+finally:
+    os.environ.pop("EIKO_DAEMON_LOG", None)
+_homes = daemon.log_path()
+assert os.path.isabs(_homes), _homes                # بلا بيئة → مسار مطلق في البيت
+# تهيئة السجل لا تضاعف المعالجات مهما تكرر الاستدعاء
+daemon.setup_logging()
+daemon.setup_logging()
+_n_fh = sum(1 for h in daemon.LOG.handlers if isinstance(h, logging.FileHandler))
+assert _n_fh <= 1, [type(h).__name__ for h in daemon.LOG.handlers]
+assert daemon.is_stop_phrase("توقف") is True
+assert daemon.is_stop_phrase("انتهيت يا إيكو") is True
+assert daemon.is_stop_phrase("Stop please") is True
+assert daemon.is_stop_phrase("افتح الكاميرا") is False
+assert daemon.is_stop_phrase("") is False and daemon.is_stop_phrase(None) is False
+_sc = daemon.session_config()
+assert _sc.get("anti_loop_max_similar") == 3 and "stop_phrases" in _sc, _sc
+# app_ping لا يستثني أبداً (هاتف غير موجود → False بهدوء)
+assert daemon.app_ping(timeout_hint=None) is False
+# stop_process: PID ميت = نجاح فوري، PID غير صالح = رفض
+assert daemon.stop_process(999999) is True          # PID ميت يُعد منتهياً
+assert daemon.stop_process(None) is False and daemon.stop_process(1) is False
+# http_get_json على منفذ لا يستمع → قاموس خطأ لا استثناء
+_res = daemon.http_get_json("http://127.0.0.1:1/health", timeout=0.5)
+assert isinstance(_res, dict) and _res.get("ok") is False, _res
+ok("أدوات الوكيل النقية: السجل وفحص التطبيق وstop_process (الوكيل)",
+   "مسار سجل مطلق + بلا معالجات مكررة + لا استثناءات في الفحص والإيقاف")
 
 print()
 print("=" * 48)
