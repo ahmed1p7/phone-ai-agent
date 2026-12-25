@@ -28,6 +28,28 @@
   "daemon_port": 8090,
   "voice_battery_min": 15,
 
+  "pairing": {
+    "env_file": ".env",
+    "token_key": "EIKO_TOKEN",
+    "repo_dir": "~/phone-ai-agent/termux"
+  },
+
+  "deep_links": {
+    "enabled": true,
+    "whatsapp_base": "https://wa.me",
+    "contact_match_min": 0.6
+  },
+
+  "compound_separators": ["ثم", "بعدين", "وبعدها", "وبعد"],
+
+  "reflections": {
+    "enabled": true,
+    "max_suggestions": 3
+  },
+
+  "keep_alive_service": true,
+  "tts_language": "ar",
+
   "apps_aliases": {
     "واتس": "com.whatsapp",
     "واتساب": "com.whatsapp",
