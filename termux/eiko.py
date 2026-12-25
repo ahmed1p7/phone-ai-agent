@@ -608,6 +608,23 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             voice.speak(answer)
             return {"success": True, "summary": answer, "layer": "أداة محلية"}
 
+    # ============ v2 القسم 10 — أدوات الجهاز المباشرة (المستوى 0/1 بلا نموذج) ============
+    try:
+        import tools.registry as _tools_reg
+        _tool, _tool_args = _tools_reg.match_command(task)
+    except Exception:
+        _tool, _tool_args = None, None
+    if _tool is not None:
+        from tools.base import run_tool
+        print("(أداة) {} {}".format(_tool.name,
+                                    json.dumps(_tool_args or {}, ensure_ascii=False)))
+        res = run_tool(_tool, _tool_args or {}, confirm_fn=confirm_fn, task_text=task)
+        summary = res.get("detail") or res.get("error", "") or "انتهى"
+        print(summary)
+        voice.speak(summary)
+        return {"success": bool(res.get("ok")), "summary": summary,
+                "layer": "أداة", "tool": _tool.name}
+
     # ============ M7C — قراءة الشاشة صوتاً (شجرة العناصر — بلا أي نموذج) ============
     if len(_intents) == 1 and _intents[0].get("intent") == "read_screen":
         if security.is_protected(phone.LAST_ACTIVE_PACKAGE):

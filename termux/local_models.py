@@ -173,14 +173,24 @@ def think_local(task, screen_json, history="", kind="text", image_b64=None):
     """
     تفكير النموذج المحلي (الطبقة ج أو هـ):
     يضمن الخادم ثم يرسل المهمة + شجرة الشاشة (+ الصورة للرؤية) ويعيد قرار JSON.
+    v2 (10.3): قائمة الأدوات المتاحة تُرفق مختصرة (< 500 token) ليختار النموذج
+    الأداة المناسبة بدل ابتكار إجراءات.
     """
     ok, reason = ensure_server(kind)
     if not ok:
         raise RuntimeError("الطبقة المحلية غير متاحة: {}".format(reason))
     port = _cfg().get("llama_port_text" if kind == "text" else "llama_port_vision", 8081)
 
-    user_text = "المهمة: {}\n\n{}\n\nملخص الخطوات السابقة:\n{}\n\nشجرة الشاشة الحالية (JSON):\n{}".format(
+    tools_line = ""
+    try:
+        import tools.registry as _reg
+        tools_line = _reg.tools_prompt() + "\n\n"
+    except Exception:
+        pass
+
+    user_text = "المهمة: {}\n\n{}{}\n\nملخص الخطوات السابقة:\n{}\n\nشجرة الشاشة الحالية (JSON):\n{}".format(
         task,
+        tools_line,
         "",
         history if history else "(لا شيء بعد)",
         json.dumps(screen_json, ensure_ascii=False),

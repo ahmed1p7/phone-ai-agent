@@ -50,6 +50,9 @@
          تُطلب من المستخدم صراحة في الواجهة ولا تُقرأ إلا عبر الخادم المحلي المقترن -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
+    <!-- v2 القسم 10 — أدوات الجهاز: المنبه/المؤقت عبر AlarmClock Intents -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
     <!-- اسمح بالاتصال غير المشفر مع 127.0.0.1 فقط (فحص الحالة من الشاشة الرئيسية)
          أندرويد يمنع HTTP غير المشفر افتراضياً — هذا الملف يفتحه للـ loopback حصراً -->
     <application
