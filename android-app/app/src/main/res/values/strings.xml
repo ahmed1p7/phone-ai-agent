@@ -110,9 +110,37 @@
 
     <!-- شاشة الإقران -->
     <string name="pairing_title">رمز الإقران مع Termux</string>
+    <string name="pairing_subtitle">انسخ الأمر الكامل إلى Termux — إقلاع واحد بلا خطوات يدوية</string>
     <string name="pairing_hint">انسخ الرمز ثم نفّذ في Termux مرة واحدة:\npython eiko.py --pair-token &lt;الرمز&gt;\nالرمز يُخزَّن خارج git في ~/eiko/secrets.json — وبدونه يرفض الخادم كل طلب (401).</string>
     <string name="token_tap_to_reveal">الرمز مخفي حمايةً — انقر لإظهاره</string>
     <string name="token_tap_to_hide">انقر للإخفاء مجدداً</string>
+
+    <!-- الميزة 1 — الأمر الكامل الجاهز لـ Termux -->
+    <string name="command_title">أمر التثبيت الكامل (انسخه الصقه في Termux)</string>
+    <string name="command_hint">الأمر يثبّت بايثون ويكتب الرمز في .env ثم يتحقق من الإقران.\nإن كان المستودع في ~/eiko بدل ~/phone-ai-agent فعدّل cd في الأمر قبل التنفيذ.</string>
+    <string name="btn_copy_command">نسخ أمر التثبيت الكامل</string>
+    <string name="command_copied">نُسخ الأمر — الصقه في Termux واضغط Enter</string>
+    <string name="btn_pairing_next">التالي: دليل الإعداد خطوة بخطوة</string>
+
+    <!-- الميزة 3 — شاشة الأذونات وفحص الجاهزية -->
+    <string name="permissions_title">الأذونات وفحص الجاهزية</string>
+    <string name="permissions_subtitle">كل بند أخضر = ممنوح، أحمر = منقوص. الأذونتان الحرجتان (إمكانية الوصول والميكروفون) لا يعمل الوكيل بدونهما.</string>
+    <string name="btn_enable_all">فعّل الكل</string>
+    <string name="btn_open_permission">تفعيل</string>
+    <string name="permissions_ready">كل الأذونات الحرجية ممنوحة ✓ — إيكو جاهز للعمل</string>
+    <string name="permissions_not_ready">بند أحمر واحد على الأقل — الوكيل لن يعمل قبل تفعيل إمكانية الوصول والميكروفون</string>
+    <string name="perm_accessibility">خدمة التحكم (إمكانية الوصول) — حرجة</string>
+    <string name="perm_microphone">الميكروفون (كلمة التنبيه) — حرج</string>
+    <string name="perm_contacts">جهات الاتصال (أوامر الاتصال والواتساب)</string>
+    <string name="perm_phone">الهاتف/الاتصال المباشر (ACTION_CALL)</string>
+    <string name="perm_sms">الرسائل (أوامر الرسائل النصية)</string>
+    <string name="perm_overlay">النوافذ العلوية (اختياري)</string>
+    <string name="perm_battery">استثناء البطارية (سامسونج تقتل الخدمات)</string>
+    <string name="perm_notifications">إشعارات التطبيق (أندرويد 13+)</string>
+
+    <!-- الميزة 5 — خدمة البقاء الأمامية -->
+    <string name="keep_alive_notif_title">إيكو يحمي الوكيل</string>
+    <string name="keep_alive_notif_text">الخدمة الأمامية + قفل الإيقاظ يبقيان وكيل Termux حياً مع إطفاء الشاشة</string>
 
     <!-- شاشة الإعداد الأول -->
     <string name="setup_title">إعداد إيكو — خطوة بخطوة</string>

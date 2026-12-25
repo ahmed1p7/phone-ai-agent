@@ -92,6 +92,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnPairing).setOnClickListener {
             startActivity(Intent(this, PairingActivity::class.java))
         }
+
+        // الميزة 3 — فحص جاهزية الأذونات (صفوف خضراء/حمراء + «فعّل الكل»)
+        findViewById<Button>(R.id.btnPermissions).setOnClickListener {
+            startActivity(Intent(this, PermissionsActivity::class.java))
+        }
         findViewById<Button>(R.id.btnUpdate).setOnClickListener { checkForUpdates(true) }
         findViewById<Button>(R.id.btnSetup).setOnClickListener {
             startActivity(Intent(this, SetupActivity::class.java))
@@ -106,21 +111,22 @@ class MainActivity : AppCompatActivity() {
         // رقم النسخة المعروض على الشاشة
         versionText.text = getString(R.string.version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
 
-        // إذن الإشعارات (أندرويد 13+) حتى تظهر إشعارات الخدمات والتحديثات
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        // الميزة 2/3 — كل الأذونات التشغيلية دفعة واحدة عند أول فتح:
+        // إشعارات (13+) + ميكروفون + جهات الاتصال + الهاتف + الرسائل.
+        // الباقي (إمكانية الوصول/النوافذ/البطارية) من شاشة الأذونات.
+        requestAllRuntimePermissions()
 
-        // الجزء 4 — صلاحية جهات الاتصال لأوامر واتساب («ابعت لأمي على واتساب»)
-        // تُطلب مرة واحدة عند الفتح — الرفض لا يوقف أي شيء آخر (القراءة تبقى ممكنة من Termux)
-        if (!ContactsProvider.hasPermission(this)) {
-            requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
-        }
-
-        // الجزء 2 — أول تشغيل: دليل الإعداد خطوة بخطوة مباشرة
+        // الميزة 1 — أول تشغيل: شاشة الإقران مباشرة (الرمز + أمر Termux الكامل
+        // بضغطة نسخ واحدة) ثم دليل الإعداد من زرها الأخير — بلا خطوات يدوية.
         val prefs = getSharedPreferences("eiko_prefs", MODE_PRIVATE)
         if (!prefs.getBoolean("setup_done", false)) {
-            startActivity(Intent(this, SetupActivity::class.java))
+            startActivity(Intent(this, PairingActivity::class.java))
+        }
+
+        // الميزة 5 — خدمة البقاء الأمامية: إشعار دائم + قفل إيقاظ جزئي
+        // يحميان وكيل Termux من قتل النظام مع إطفاء الشاشة (Samsung A54)
+        if (!KeepAliveService.active) {
+            KeepAliveService.requestStart(this)
         }
 
         // فحص دوري للتحديثات (WorkManager — كل 6 ساعات افتراضياً) + فحص صامت الآن
@@ -342,6 +348,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // الميزة 2 — طلب كل الأذونات التشغيلية مرة واحدة عند أول فتح (شاشة الأذونات
+    // تعرض الباقي): الميكروفون مطلوب لكلمة التنبيه، جهات الاتصال لأوامر الاتصال
+    // والواتساب، الهاتف للمكالمة المباشرة، الرسائل لأوامر الرسائل.
+    private fun requestAllRuntimePermissions() {
+        val wanted = mutableListOf(
+            android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.READ_CONTACTS,
+            android.Manifest.permission.CALL_PHONE,
+            android.Manifest.permission.SEND_SMS
+        )
+        if (Build.VERSION.SDK_INT >= 33) {
+            wanted.add(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = wanted.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), REQ_ALL_PERMS)
+        }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_MIC && grantResults.firstOrNull() ==
@@ -425,5 +452,6 @@ class MainActivity : AppCompatActivity() {
         const val REQ_MIC = 1002
         const val REQ_WAKE_MODEL = 1003
         const val REQ_CONTACTS = 1004   // الجزء 4 — READ_CONTACTS
+        const val REQ_ALL_PERMS = 1005  // الميزة 2 — كل الأذونات دفعة واحدة
     }
 }

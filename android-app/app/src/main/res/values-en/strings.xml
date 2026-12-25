@@ -104,9 +104,37 @@
     <string name="battery_settings_open">Open battery optimization settings</string>
 
     <string name="pairing_title">Termux pairing token</string>
+    <string name="pairing_subtitle">Copy the full command to Termux — one shot, no manual steps</string>
     <string name="pairing_hint">Copy the token then run in Termux (once only):\npython eiko.py --pair-token &lt;token&gt;\nStored outside git in ~/eiko/secrets.json — without it the server rejects every request (401).</string>
     <string name="token_tap_to_reveal">Token hidden for safety — tap to reveal</string>
     <string name="token_tap_to_hide">Tap to hide again</string>
+
+    <!-- Feature 1 — full one-shot Termux command -->
+    <string name="command_title">Full install command (copy-paste into Termux)</string>
+    <string name="command_hint">The command installs Python, writes the token to .env, then verifies pairing.\nIf you cloned the repo to ~/eiko instead of ~/phone-ai-agent, adjust the cd part first.</string>
+    <string name="btn_copy_command">Copy the full install command</string>
+    <string name="command_copied">Command copied — paste it in Termux and press Enter</string>
+    <string name="btn_pairing_next">Next: step-by-step setup guide</string>
+
+    <!-- Feature 3 — permissions readiness screen -->
+    <string name="permissions_title">Permissions readiness check</string>
+    <string name="permissions_subtitle">Green = granted, red = missing. The two critical ones (accessibility and microphone) must be on before the agent can work.</string>
+    <string name="btn_enable_all">Enable all</string>
+    <string name="btn_open_permission">Enable</string>
+    <string name="permissions_ready">All critical permissions granted ✓ — Eiko is ready</string>
+    <string name="permissions_not_ready">At least one red item — the agent will not run before accessibility and microphone are enabled</string>
+    <string name="perm_accessibility">Control service (accessibility) — critical</string>
+    <string name="perm_microphone">Microphone (wake word) — critical</string>
+    <string name="perm_contacts">Contacts (call and WhatsApp commands)</string>
+    <string name="perm_phone">Phone / direct call (ACTION_CALL)</string>
+    <string name="perm_sms">SMS (text message commands)</string>
+    <string name="perm_overlay">Draw over other apps (optional)</string>
+    <string name="perm_battery">Battery exemption (Samsung kills services)</string>
+    <string name="perm_notifications">App notifications (Android 13+)</string>
+
+    <!-- Feature 5 — keep-alive foreground service -->
+    <string name="keep_alive_notif_title">Eiko is protecting the agent</string>
+    <string name="keep_alive_notif_text">Foreground service + wake lock keep the Termux agent alive with the screen off</string>
 
     <string name="setup_title">Eiko setup — step by step</string>
     <string name="setup_subtitle">Complete the steps in order — each step is one tap</string>

@@ -25,6 +25,21 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
+    <!-- الميزة 2 — الاتصال المباشر (ACTION_CALL) لأوامر «اتصل على X».
+         غيب الصلاحية → احتياط ACTION_DIAL تلقائي داخل الخدمة. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+
+    <!-- الميزة 2/3 — الرسائل: تُطلب من شاشة الأذونات؛ مسار smsto: يعمل حتى بلاها -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <!-- الميزة 3 — شاشة الأذونات: النوافذ العلقية + استثناء البطارية -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- الميزة 5 — خدمة البقاء الأمامية (specialUse): إشعار دائم + قفل إيقاظ -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- إعادة جدولة فحص التحديثات بعد إعادة تشغيل الجهاز -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
@@ -61,11 +76,17 @@
             android:exported="false"
             android:label="@string/update_screen_title" />
 
-        <!-- الجزء 2 — شاشة الإقران: الرمز مقنّع افتراضياً + زر نسخ -->
+        <!-- الجزء 2 — شاشة الإقران: الرمز مقنّع افتراضياً + زر نسخ + أمر كامل -->
         <activity
             android:name=".PairingActivity"
             android:exported="false"
             android:label="@string/pairing_title" />
+
+        <!-- الميزة 3 — فحص جاهزية الأذونات: صفوف خضراء/حمراء + «فعّل الكل» -->
+        <activity
+            android:name=".PermissionsActivity"
+            android:exported="false"
+            android:label="@string/permissions_title" />
 
         <!-- الجزء 2 — دليل الإعداد الأول (خطوة بخطوة) -->
         <activity
@@ -133,6 +154,17 @@
             android:name=".WakeWordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- الميزة 5 — خدمة البقاء: إشعار دائم + قفل إيقاظ جزئي يبقي وكيل Termux
+             حياً مع إطفاء الشاشة (termux-wake-lock يحرس من الجهة الأخرى). -->
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="keep_agent_alive" />
+        </service>
 
         <!-- M7E — قارئ الإشعارات: يعرضها الوكيل عبر GET /notifications.
              تفعيله يدوي مرة واحدة: الإعدادات ← تطبيقات خاصة ← الوصول إلى الإشعارات ← إيكو -->

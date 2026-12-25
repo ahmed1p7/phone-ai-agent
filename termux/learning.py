@@ -43,6 +43,17 @@ def init():
                 created REAL DEFAULT 0
             )"""
         )
+        # الميزة 7 — سجل الانعكاس: فشل مهمة → سبب → إصلاح مقترح
+        c.execute(
+            """CREATE TABLE IF NOT EXISTS reflections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER,
+                command TEXT DEFAULT '',
+                failure_reason TEXT DEFAULT '',
+                suggested_fix TEXT DEFAULT '',
+                ts REAL DEFAULT 0
+            )"""
+        )
         # ترقية قاعدة بيانات أُنشئت بإصدار سابق من إيكو — دون فقدان أي بيانات
         for col, decl in (
             ("keywords", "TEXT DEFAULT ''"),
@@ -217,6 +228,60 @@ def mark_trusted_if_eligible(task_id, min_runs=10, min_rate=0.95):
     return False
 
 
+def add_reflection(command, failure_reason, suggested_fix=""):
+    """
+    الميزة 7 — سجل انعكاس بعد فشل: سبب الفشل والإصلاح المقترح، مع ربط
+    مهمة موجودة بمعرفها إن وُجدت (وإلا الأمر وحده كي تُسترجع بالمشابهة).
+    """
+    init()
+    n = normalize(command)
+    if not n:
+        return False
+    with _conn() as c:
+        row = c.execute("SELECT id FROM tasks WHERE command = ?", (n,)).fetchone()
+        c.execute(
+            "INSERT INTO reflections (task_id, command, failure_reason, suggested_fix, ts) "
+            "VALUES (?,?,?,?,?)",
+            (row[0] if row else None, n,
+             str(failure_reason or "")[:500], str(suggested_fix or "")[:500],
+             time.time()))
+    return True
+
+
+def get_reflection_suggestions(command, min_similarity=0.75, limit=3):
+    """
+    الميزة 7 — استرجاع دروس الفشل لأمر مشابه (تُعرض وتُمرّر للتخطيط قبل
+    البدء): آخر 200 انعكاس، مشابهة نصية بالكلمات المفتاحية أو التطابق.
+    """
+    init()
+    n = normalize(command)
+    if not n:
+        return []
+    with _conn() as c:
+        rows = c.execute(
+            "SELECT command, failure_reason, suggested_fix FROM reflections "
+            "ORDER BY id DESC LIMIT 200").fetchall()
+    out = []
+    for cmd, reason, fix in rows:
+        sim = _sim(n, cmd)
+        if sim < min_similarity and n not in cmd and cmd not in n:
+            continue
+        piece = "فشل سابق مشابه: {}".format(reason or "سبب غير مسجل")
+        if fix:
+            piece += " — جرّب: {}".format(fix)
+        out.append(piece)
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
+def reflections_count():
+    """عدد الانعكاسات المسجلة (يُعرض في --stats)"""
+    init()
+    with _conn() as c:
+        return c.execute("SELECT COUNT(*) FROM reflections").fetchone()[0]
+
+
 def set_trusted(command, trusted=True):
     """تعيين حالة الثقة يدوياً (يستخدمها intensive_trainer بعد التدريب المكثف)"""
     init()
@@ -232,6 +297,7 @@ def stats():
         total = c.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         ok = c.execute("SELECT COUNT(*) FROM tasks WHERE success=1").fetchone()[0]
         trusted = c.execute("SELECT COUNT(*) FROM tasks WHERE trusted=1").fetchone()[0]
+        reflections = c.execute("SELECT COUNT(*) FROM reflections").fetchone()[0]
         apps = c.execute(
             "SELECT app, COUNT(*) FROM tasks WHERE success=1 GROUP BY app ORDER BY 2 DESC LIMIT 10"
         ).fetchall()
@@ -239,5 +305,7 @@ def stats():
         "total": total,
         "successful": ok,
         "trusted": trusted,
+        # الميزة 7 — دروس الفشل المسجلة
+        "reflections": reflections,
         "top_apps": [{"app": a, "count": n} for a, n in apps],
     }

@@ -767,3 +767,57 @@ def run_daemon(on_command, port=8090, tick=30.0, status_extra=None):
         write_status(running=False, pid=os.getpid(), stopped_at=time.time())
         LOG.info("أُوقف الوكيل الدائم.")
     return server.health_snapshot().get("commands_done", 0)
+
+
+# ================= الميزة 5 — واجهة سطر الأوامر =================
+
+def cli_start():
+    """
+    الميزة 5 — python daemon.py --start : بدء الوكيل الدائم من daemon.py
+    مباشرة (نفس منطق eiko.py --daemon-start: إطلاق المشرف eiko-daemon.sh
+    الذي يمسك termux-wake-lock والإشعار المثبت وإعادة التشغيل التلقائية).
+    مصدر واحد للحقيقة: نستدعي دوال eiko — لا تكرار منطق.
+    """
+    import eiko  # استيراد مؤجل: يُحمَّل فقط عند طلب البدء من سطر الأوامر
+    eiko.daemon_start()
+
+
+def cli_stop():
+    """الميزة 5 — python daemon.py --stop : إيقاف نظيف للوكيل والمشرف."""
+    import eiko
+    eiko.daemon_stop()
+
+
+def cli_status():
+    """الميزة 5 — python daemon.py --status : تقرير الحالة الكامل."""
+    import eiko
+    eiko.daemon_status_print()
+
+
+def cli_main(argv=None):
+    """الواجهة: python daemon.py [--start | --stop | --status]"""
+    import argparse
+    parser = argparse.ArgumentParser(
+        description="إدارة وكيل إيكو الدائم (الميزة 5) — الاستماع المستمر لـ«يا إيكو»")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--start", action="store_true",
+                       help="بدء الوكيل الدائم في الخلفية: قفل إيقاظ + إشعار + إعادة تشغيل تلقائية")
+    group.add_argument("--stop", action="store_true",
+                       help="إيقاف الوكيل الدائم نظيفاً")
+    group.add_argument("--status", action="store_true",
+                       help="تقرير الحالة: نبضات، بطارية، اتصال التطبيق، أوامر منفذة")
+    args = parser.parse_args(argv)
+    if not (args.start or args.stop or args.status):
+        parser.print_help()
+        return 0
+    if args.start:
+        cli_start()
+    elif args.stop:
+        cli_stop()
+    else:
+        cli_status()
+    return 0
+
+
+if __name__ == "__main__":
+    cli_main()

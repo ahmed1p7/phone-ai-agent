@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -170,6 +171,9 @@ class DeviceControlService : AccessibilityService() {
                     .put("ok", true)
                     .put("app", currentPackage)          // للتوافق مع الإصدار الأول
                     .put("active_package", currentPackage)
+                    // الميزة 4 — الاسم الظاهر للتطبيق الحالي (عربي إن وُجد) لأسئلة
+                    // «شنو على الشاشة؟» و«وين أنا؟» — بلا أي نموذج
+                    .put("app_label", appLabel(currentPackage))
                     .put("activity", currentActivity)
                     .put("size", JSONArray().put(m.widthPixels).put(m.heightPixels))
                     .put("count", nodes.length())
@@ -178,6 +182,17 @@ class DeviceControlService : AccessibilityService() {
             }
         }
         return result ?: JSONObject().put("ok", false).put("error", "انتهت مهلة قراءة الشاشة")
+    }
+
+    /** الميزة 4 — الاسم الظاهر للتطبيق (ليبل الحزمة) — فارغ عند الفشل الهادئ */
+    private fun appLabel(pkg: String): String {
+        if (pkg.isEmpty()) return ""
+        return try {
+            packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     /** المرور على شجرة العناصر وحفظ العناصر المهمة فقط (نص أو قابلة للنقر…)
@@ -210,11 +225,16 @@ class DeviceControlService : AccessibilityService() {
                 o.put("id", id)
                 o.put("parent", parentId)
                 o.put("cls", shortClass(node.className?.toString() ?: ""))
+                // الميزة 4 — الشجرة الكاملة: النص، النوع، الحزمة، الإحداثيات،
+                // والحالة (مفعّل/معطّل) لكل عنصر — فهم كامل للشاشة بلا صورة
                 if (text.isNotEmpty()) o.put("text", truncate(text, 200))
                 if (desc.isNotEmpty()) o.put("desc", truncate(desc, 200))
                 if (resId.isNotEmpty()) o.put("res", resId.substringAfterLast('/'))
+                val nodePkg = node.packageName?.toString() ?: ""
+                if (nodePkg.isNotEmpty() && nodePkg != currentPackage) o.put("pkg", nodePkg)
                 o.put("b", JSONArray().put(rect.left).put(rect.top).put(rect.right).put(rect.bottom))
                 o.put("c", JSONArray().put(rect.centerX()).put(rect.centerY()))
+                o.put("enabled", node.isEnabled)
                 if (clickable) o.put("clickable", true)
                 if (editable) o.put("editable", true)
                 if (scrollable) o.put("scrollable", true)
@@ -300,6 +320,10 @@ class DeviceControlService : AccessibilityService() {
                 "open_url" -> actOpenUrl(args)
                 "wa_press_send" -> actWaPressSend(args)
                 "read_chat" -> actReadChat(args)
+                // الميزة 2 — الروابط العميقة: مكالمة مباشرة، رسالة مُعبأة، مشاركة نص
+                "call" -> actCall(args)
+                "sms" -> actSms(args)
+                "share_text" -> actShareText(args)
                 else -> err("إجراء غير معروف: $action")
             }
         } catch (e: Exception) {
@@ -454,6 +478,83 @@ class DeviceControlService : AccessibilityService() {
             .put("package", currentPackage)
             .put("messages", arr)
             .put("count", arr.length())
+    }
+
+    /**
+     * الميزة 2 — مكالمة مباشرة: ACTION_CALL بـ tel: (تتطلب صلاحية CALL_PHONE
+     * المطلوبة من شاشة الأذونات). عند غياب الصلاحية أو رفض النظام: احتياط
+     * ACTION_DIAL — تفتح شاشة الاتصال والرقم مُعبأً والمستخدم يضغط الاتصال.
+     * في كلا الحالتين يرجع تفصيلاً واضحاً لا خطأ صامتاً (قيد أندرويد 14).
+     */
+    private fun actCall(args: JSONObject): JSONObject {
+        val number = args.optString("number", "").trim()
+        if (number.isEmpty()) return err("call يحتاج number")
+        val tel = "tel:" + Uri.encode(number)
+        return try {
+            val intent = Intent(Intent.ACTION_CALL, Uri.parse(tel))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            Thread.sleep(400)
+            okRes("بدأت مكالمة إلى $number")
+        } catch (e: SecurityException) {
+            dialFallback(number, "صلاحية الاتصال (CALL_PHONE) غير ممنوحة")
+        } catch (e: Exception) {
+            dialFallback(number, "تعذر الاتصال المباشر (${e.message})")
+        }
+    }
+
+    /** احتياط ACTION_DIAL: الرقم مُعبأ بلا صلاحية — المستخدم يضغط زر الاتصال */
+    private fun dialFallback(number: String, reason: String): JSONObject {
+        return try {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number)))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            Thread.sleep(400)
+            okRes("$reason — فتحت شاشة الاتصال والرقم جاهز، اضغط زر الاتصال")
+        } catch (e: Exception) {
+            err("تعذر فتح شاشة الاتصال: ${e.message}")
+        }
+    }
+
+    /**
+     * الميزة 2 — رسالة SMS مُعبأة: ACTION_SENDTO بـ smsto: — لا تحتاج صلاحية
+     * إرسال أصلاً: تطبيق الرسائل يفتح والرقم والنص جاهزان والمستخدم يضغط إرسال.
+     */
+    private fun actSms(args: JSONObject): JSONObject {
+        val number = args.optString("number", "").trim()
+        val message = args.optString("message", "")
+        if (number.isEmpty()) return err("sms يحتاج number")
+        return try {
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (message.isNotEmpty()) putExtra("sms_body", message)
+            }
+            startActivity(intent)
+            Thread.sleep(400)
+            okRes("فتحت الرسائل إلى $number" +
+                    (if (message.isNotEmpty()) " والنص مُعبأ — اضغط إرسال" else ""))
+        } catch (e: Exception) {
+            err("تعذر فتح الرسائل: ${e.message}")
+        }
+    }
+
+    /** الميزة 2 — مشاركة نص عبر قائمة المشاركة النظامية (ACTION_SEND) */
+    private fun actShareText(args: JSONObject): JSONObject {
+        val text = args.optString("text", "").trim()
+        if (text.isEmpty()) return err("share_text يحتاج text")
+        return try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(Intent.createChooser(send, "مشاركة عبر")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(400)
+            okRes("فتحت قائمة المشاركة بالنص")
+        } catch (e: Exception) {
+            err("تعذر فتح المشاركة: ${e.message}")
+        }
     }
 
     private fun actTap(args: JSONObject): JSONObject {
