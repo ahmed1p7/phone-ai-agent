@@ -433,6 +433,18 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             print("الأسماء البديلة: " + resolved)
             task = resolved
 
+    # v2 القسم 9.2 — تفضيل الأداة من الحقائق الدلالية («أرسل لأحمد» → واتساب)
+    try:
+        import memory_layers
+        preferred = memory_layers.prefer_channel(task)
+        if preferred != task:
+            print("من الحقائق الدلالية: " + preferred)
+            task = preferred
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
     # M7B — تسجيل الأمر في السياق (آخر ٥) قبل التنفيذ
     context_mod.record_command(task, success=None)
 
@@ -459,6 +471,9 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     try:
         import memory_layers
         memory_layers.record_episode(task, result, context={"layer": result.get("layer", "")})
+        # 9.2 — استخلاص الحقائق بعد النجاح + مسح الذاكرة العاملة بعد كل مهمة
+        memory_layers.extract_facts(task, result)
+        memory_layers.wm_purge()
     except ImportError:
         pass
     except Exception:
