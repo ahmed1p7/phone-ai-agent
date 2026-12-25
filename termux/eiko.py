@@ -273,6 +273,10 @@ def _layer_status():
     """حالة جاهزية الطبقات الخمس — تعرض بـ: python eiko.py --layers"""
     learning.init()
     try:
+        n_cry = len(learning.crystallized_skill_names())
+    except Exception:
+        n_cry = 0
+    try:
         with learning._conn() as c:
             n_tasks = c.execute("SELECT COUNT(*) FROM tasks WHERE success=1").fetchone()[0]
     except Exception:
@@ -287,6 +291,8 @@ def _layer_status():
     except Exception:
         tree_ok, tree_why = False, "تطبيق إيكو غير متصل"
     return [
+        ("0", "مهارة متبلورة (v2 — 0 نموذج)", n_cry > 0,
+         "{} مهارة متبلورة تنفَّذ في < 50ms".format(n_cry)),
         ("أ", "مهمة محفوظة", True, "{} مهمة ناجحة محفوظة".format(n_tasks)),
         ("ب", "شجرة العناصر + بحث نصي", tree_ok, tree_why),
         ("ج", "نصي محلي Qwen2.5-1.5B", text_ok, text_why),
@@ -430,10 +436,31 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     # M7B — تسجيل الأمر في السياق (آخر ٥) قبل التنفيذ
     context_mod.record_command(task, success=None)
 
+    # v2 القسم 8.3 — قبل كل مهمة: طبّق اقتراحات الانعكاس المتكررة تلقائياً
+    try:
+        _applied = learning.auto_apply_reflections()
+        for _a in _applied:
+            print("انعكاس: " + _a)
+    except Exception:
+        pass
+
     result = _run_task(task, use_replay=use_replay, verbose=verbose, confirm_fn=confirm_fn)
     try:
         context_mod.finish_command(task, result.get("summary", ""), result.get("success"))
         context_mod.record_app_run(phone.LAST_ACTIVE_PACKAGE, result.get("success"))
+    except Exception:
+        pass
+    # v2 القسم 7.2 — تجريد المهمة إلى مهارة (عدّادات/تبلور/عزل) بعد كل تنفيذ
+    try:
+        learning.observe_task(task, result)
+    except Exception:
+        pass
+    # v2 القسم 9 — الذاكرة العرضية (تُفعّل عند توفر memory_layers)
+    try:
+        import memory_layers
+        memory_layers.record_episode(task, result, context={"layer": result.get("layer", "")})
+    except ImportError:
+        pass
     except Exception:
         pass
     return result
@@ -485,6 +512,13 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     screen_size = None
     last_app = ""
     apps_list = []
+
+    # ============ v2 المستوى 0 — مهارة متبلورة (0 نموذج — الهدف < 50ms) ============
+    # القسم 7.4: crystallized skill تنفَّذ مباشرة بلا أي استدعاء نموذج
+    if use_replay:
+        fast = _skill_fast_path(task, confirm_fn=confirm_fn, verbose=verbose)
+        if fast is not None:
+            return fast
 
     # ============ (أ) مطابقة مهمة محفوظة — الهدف < 50ms ============
     if use_replay:
@@ -864,6 +898,43 @@ def _promote_and_suggest():
         print("موثوقة: «{}» نجحت >95% بعد 10 مرات — تُنفَّذ دائماً من الذاكرة.".format(cmd))
 
 
+def _skill_fast_path(task, confirm_fn=None, verbose=False):
+    """
+    v2 القسم 7.4 — المستوى 0: مهارة متبلورة (success_rate >= 0.90 و >= 5):
+    تنفيذ برنامجها الوكيلي فوراً بلا أي نموذج (0 token) — الهدف < 50ms،
+    وتُسجَّل بطبقة «متبلورة» (layer: crystallized_skill في performance.log).
+    يرجع dict نتيجة أو None (ليست متبلورة/فشلت وطلبت مسار الشجرة).
+    """
+    try:
+        name, parameters = learning.abstract_skill(task)
+    except Exception:
+        return None
+    if not name:
+        return None
+    skill = learning.find_skill(name, parameters)
+    if not skill or not skill.get("crystallized"):
+        return None
+    t0 = time.time()
+    try:
+        program = json.loads(skill.get("execution_program") or "{}")
+    except Exception:
+        return None
+    ok, executed, summary, wants_tree = executor.run_program(
+        program, parameters, lambda a, b: _execute(a, b, confirm_fn), verbose=verbose)
+    ms = (time.time() - t0) * 1000
+    learning.record_skill_result(skill["skill_id"], ok)
+    performance.log_run(task, "متبلورة", ms, ok, len(executed),
+                        "layer: crystallized_skill")
+    if verbose or ok:
+        print("مستوى 0: مهارة متبلورة «{}» — {} ({:.0f}ms)".format(
+            name, "نجاح" if ok else "فشل", ms))
+    if wants_tree and not ok:
+        # البرنامج طلب المسار البديل (شجرة العناصر) — دع الطبقات تكمل
+        return None
+    return {"success": ok, "summary": summary, "layer": "متبلورة",
+            "steps": executed, "skill": name}
+
+
 def _record_failure(task, reason=""):
     """
     تتبع الإخفاق (الخطوة 3 — failure_learner) + الميزة 7 — سجل انعكاس:
@@ -876,14 +947,18 @@ def _record_failure(task, reason=""):
             print("  python train.py demo \"" + task + "\"")
     except Exception:
         pass
+    # v2 القسم 8 — انعكاس موسع: تصنيف السبب + إصلاح مقترح + ربط المهارة
     try:
-        learning.add_reflection(
-            task,
-            failure_reason=(reason or "لم تنجح أي طبقة").strip() or "لم تنجح أي طبقة",
-            suggested_fix="علّم المهمة بوضع العرض: python train.py demo",
-        )
+        learning.record_reflection(task, failure_reason=reason, failed_step="")
     except Exception:
-        pass
+        try:
+            learning.add_reflection(
+                task,
+                failure_reason=(reason or "لم تنجح أي طبقة").strip() or "لم تنجح أي طبقة",
+                suggested_fix="علّم المهمة بوضع العرض: python train.py demo",
+            )
+        except Exception:
+            pass
 
 
 # ================= وضع الاستماع الصوتي (M1) =================
@@ -1274,6 +1349,14 @@ def main():
                         help="(M4) تحديث سجل التطبيقات فوراً من الهاتف")
     parser.add_argument("--cancel", action="store_true", dest="cancel_cmd",
                         help="(M7A) إلغاء الأمر الجاري — يتوقف عند أقرب خطوة")
+    parser.add_argument("--quarantined", action="store_true", dest="quarantined_cmd",
+                        help="v2 — المهارات المعزولة (فشلت 3 مرات بعد الانعكاس) وقابلة لإعادة التفعيل")
+    parser.add_argument("--unquarantine", type=int, metavar="skill_id", dest="unquarantine_id",
+                        help="v2 — إعادة تفعيل مهارة معزولة بعد المراجعة: --unquarantine 3")
+    parser.add_argument("--tools", action="store_true", dest="tools_cmd",
+                        help="v2 — قائمة أدوات الجهاز المتاحة للنموذج المحلي (طبقة الأدوات)")
+    parser.add_argument("--patterns", action="store_true", dest="patterns_cmd",
+                        help="v2 — عرض وإدارة أنماط الاستباقية المجدولة")
     args = parser.parse_args()
 
     learning.init()
@@ -1348,6 +1431,50 @@ def main():
         cancel_mod.touch()
         print("إشارة إلغاء مُرسلة — الأمر الجاري سيتوقف عند أقرب خطوة.")
         print("(لو لم يكن شيء جارياً فستُمسح الإشارة تلقائياً عند المهمة القادمة)")
+        return
+
+    # v2 القسم 13.3 — المهارات المعزولة
+    if args.quarantined_cmd:
+        quar = learning.quarantined_skills()
+        if not quar:
+            print("لا مهارات معزولة — كل شيء يعمل.")
+        else:
+            print("المهارات المعزولة (لا تُستدعى تلقائياً):")
+            for s in quar:
+                print("  #{} {} — نجاح {} / فشل {} (معدل {:.0%})".format(
+                    s["skill_id"], s["name"], s["success_count"], s["fail_count"],
+                    s["success_rate"] or 0.0))
+            print("لإعادة تفعيل مهارة: python eiko.py --unquarantine <skill_id>")
+        return
+
+    if args.unquarantine_id is not None:
+        learning.unquarantine(args.unquarantine_id)
+        print("أُعيد تفعيل المهارة #{} — عداداتها صُفّرت والتبلور يُفحص مجدداً عند النجاح.".format(
+            args.unquarantine_id))
+        return
+
+    # v2 القسم 10 — أدوات الجهاز
+    if args.tools_cmd:
+        try:
+            import tools.registry as _reg
+            available = _reg.get_tools()
+            if not available:
+                print("لا أدوات مسجلة.")
+            else:
+                print("أدوات الجهاز المتاحة (طبقة الأدوات):")
+                for t in available:
+                    print("  {:<18} {}".format(t.name, t.description))
+        except ImportError:
+            print("طبقة الأدوات غير مثبتة بعد (termux/tools/).")
+        return
+
+    # v2 القسم 11 — أنماط الاستباقية
+    if args.patterns_cmd:
+        try:
+            import proactive
+            proactive.print_patterns()
+        except ImportError:
+            print("وحدة الاستباقية غير مثبتة بعد (termux/proactive.py).")
         return
 
     # الميزة 1 — الإقران من .env: الأمر الكامل المنسوخ من التطبيق ينتهي بهذه

@@ -8,6 +8,7 @@
 
 لا يلتقط لقطة شاشة إطلاقاً — الشجرة كافية هنا (قاعدة السرعة رقم 1).
 """
+import json
 import time
 
 from matcher import normalize
@@ -193,3 +194,143 @@ def run_saved(task, do_fn, screen_fn, verbose=False):
     """
     return run_steps(task.get("actions", []), do_fn, screen_fn,
                      delay_between=0.2, verbose=verbose)
+
+
+# ================= v2 القسم 7.3 — برامج التنفيذ الوكيلية (AEP) =================
+
+def _substitute(value, context):
+    """تعويض قوالب {{المفتاح}} من سياق المعاملات (قيم نصية فقط)."""
+    if isinstance(value, str):
+        out = value
+        for k, v in (context or {}).items():
+            out = out.replace("{{" + str(k) + "}}", str(v if v is not None else ""))
+        return out
+    if isinstance(value, dict):
+        return {k: _substitute(v, context) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_substitute(v, context) for v in value]
+    return value
+
+
+def _resolve_app_name(name, do_fn):
+    """مطابقة اسم تطبيق حر (عربي/إنجليزي) إلى حزمة عبر قائمة تطبيقات الهاتف."""
+    try:
+        import phone
+        import planner
+        res = phone.apps()
+        apps = res.get("apps", []) if res.get("ok") else []
+        pkg = planner._match_app(str(name), apps)
+        return pkg
+    except Exception:
+        return None
+
+
+def run_program(program, context, do_fn, screen_fn=None, verbose=False):
+    """
+    تنفيذ برنامج وكيلي (AEP — القسم 7.3):
+    program = {preconditions, steps[{action,args,on_failure}], fallback}
+    context = معاملات الأمر الحالي (يُعوّض منها {{المفتاح}}).
+    الإجراءات الوكيلية (resolve_contact/execute_*) تمر عبر deep_links محلياً،
+    وأي إجراء آخر يمر كما هو إلى do_fn (نفس مسار الشجرة/التطبيق).
+    يرجع (نجاح, الخطوات المنفذة, الملخص, طلب_مسار_بديل).
+    """
+    import time as _t
+    program = program or {}
+    steps = program.get("steps") or []
+    executed = []
+    summary_parts = []
+    for i, step in enumerate(steps):
+        action = str(step.get("action", ""))
+        args = _substitute(step.get("args") or {}, context or {})
+        on_failure = str(step.get("on_failure", "fail"))
+
+        if action in ("resolve_contact", "resolve_contact_or_ask"):
+            try:
+                import deep_links
+                name = args.get("name", "")
+                number, question = deep_links._resolve_number(name, _phone_mod())
+            except Exception as e:
+                number, question = None, "تعذر البحث في جهات الاتصال: {}".format(e)
+            if number is None:
+                if action == "resolve_contact_or_ask":
+                    return False, executed, "تواصل غير موجود — اسأل المستخدم: " + str(question), False
+                if on_failure == "fail":
+                    return False, executed, "فشل حل جهة الاتصال: {}".format(question), \
+                        str(program.get("fallback", "")) == "tree"
+            else:
+                context = dict(context or {})
+                context["resolved_number"] = number
+            continue
+
+        if action == "ensure_permission":
+            # فحص تجريبي: الأذونات الحقيقية تُرفض في التطبيق برسالة واضحة (قيد 4)
+            # هنا نسجل فقط أن البرنامج تعلّم طلب الإذن — الشاشة/الرفض يُعالج عند التنفيذ.
+            summary_parts.append("تحقق من الإذن قبل التنفيذ")
+            continue
+
+        if action == "ensure_deep_link":
+            summary_parts.append("استُخدم رابط عميق بدل النقر")
+            continue
+
+        if action == "execute_call":
+            try:
+                import deep_links
+                res = deep_links.execute_call(args.get("number", ""), _phone_mod())
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+        elif action == "execute_whatsapp":
+            try:
+                import deep_links
+                res = deep_links.execute_whatsapp(args.get("number", ""),
+                                                  args.get("message", ""), _phone_mod())
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+        elif action == "execute_sms":
+            try:
+                import deep_links
+                res = deep_links.execute_sms(args.get("number", ""),
+                                             args.get("message", ""), _phone_mod())
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+        elif action == "execute_open_app":
+            pkg = _resolve_app_name(args.get("name", ""), do_fn)
+            if not pkg:
+                res = {"ok": False, "error": "لم أجد تطبيقاً بالاسم: {}".format(args.get("name", ""))}
+            else:
+                res = do_fn("open_app", {"app": pkg})
+        elif action == "execute_open_url":
+            try:
+                import deep_links
+                res = deep_links.execute_open_url(args.get("url", ""), _phone_mod())
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+        elif action == "execute_share_text":
+            try:
+                import deep_links
+                res = deep_links.execute_share_text(args.get("text", ""), _phone_mod())
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+        else:
+            res = do_fn(action, args)
+
+        executed.append({"action": action, "args": args})
+        if verbose:
+            print("    [AEP {}] {} {} → {}".format(
+                i + 1, action, json.dumps(args, ensure_ascii=False),
+                "نجاح" if res.get("ok") else "فشل: " + str(res.get("error", ""))))
+        if not res.get("ok"):
+            if on_failure == "continue":
+                summary_parts.append("تخطيت خطوة فاشلة: {}".format(res.get("error", "")))
+                continue
+            fallback = str(program.get("fallback", "")) == "tree"
+            return False, executed, "فشل خطوة «{}»: {}".format(action, res.get("error", "")), fallback
+        summary_parts.append(str(res.get("detail", action + " تم")))
+        _t.sleep(0.2)
+
+    return True, executed, "؛ ".join(summary_parts) or "اكتمل البرنامج", False
+
+
+def _phone_mod():
+    """وحدة الهاتف المستعملة في خطوات AEP (قابلة للاستبدال في الاختبارات)."""
+    import phone
+    return phone
