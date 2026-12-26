@@ -31,6 +31,7 @@
   python eiko.py --stt-probe          # (M1) اكتشاف دعم -l في termux-speech-to-text
   python eiko.py --asr-test           # (M1) قياس محركات الصوت على أوامرك
   python eiko.py --daemon-start       # (M2) الوكيل الدائم: قفل إيقاظ + إشعار + إعادة تشغيل
+  python eiko.py --doctor             # تشخيص الجسر: لماذا يقول التطبيق «الوكيل متوقف»؟
   python eiko.py --daemon-status      # (M2) حالة الوكيل الدائم
   python eiko.py --daemon-stop        # (M2) إيقاف الوكيل الدائم
   python eiko.py --wake-test          # (M3) فحص خدمة كلمة التنبيه في التطبيق
@@ -1292,7 +1293,10 @@ def wake_test():
         return
     running = bool(res.get("running"))
     model_ok = bool(res.get("model_ok"))
+    continuous = bool(res.get("continuous"))
     print("كلمة التنبيه (M3): " + ("تعمل الآن" if running else "متوقفة"))
+    if continuous:
+        print("  الوضع: استماع مستمر بلا كلمة تنبيه — كل جملة تُسلَّم صوتاً للوكيل")
     print("  المحرك: {} | النموذج: {}".format(res.get("engine"),
                                        "موجود" if model_ok else "مفقود — استورده من زر الشاشة الرئيسية"))
     print("  الكلمات: {}".format("، ".join(res.get("phrases", []))))
@@ -1355,6 +1359,90 @@ def apps_status_print():
     print("لتحديث فوري: python eiko.py --apps-refresh")
 
 
+# ================= تشخيص الجسر (--doctor) =================
+
+def doctor():
+    """
+    (تشخيص الجسر) — لماذا يظهر تطبيق إيكو «الوكيل متوقف» رغم إشعار Termux؟
+
+    يفحص بالترتيب: ملف الحالة → GET /health (نفس ما يفعله التطبيق قبل كل
+    أمر) → إصدار الواجهة → رمز الإقران (وجوده فقط — لا يُطبع أبداً) → اتصال
+    التطبيق (8080) → آخر أسطر السجل عند العطل، ثم يطبع الحكم النهائي
+    المطابق لأحد الأسباب الأربعة المعروفة مع إصلاحه.
+    """
+    print("تشخيص جسر إيكو (التطبيق ↔ الوكيل الدائم)")
+    print("=" * 50)
+
+    st = daemon.read_status()
+    base = daemon.daemon_base()
+
+    # ١) ملف الحالة
+    pid = st.get("pid")
+    pid_live = bool(pid and daemon.pid_alive(pid))
+    print("ملف الحالة: running={} pid={} ({})".format(
+        st.get("running"), pid, "حي" if pid_live else "غير موجود"))
+    print("المنفذ من config.json: {}".format(base))
+
+    # ٢) بوابة الصحة — نفس نداء التطبيق قبل إرسال أي أمر
+    health = daemon.http_get_json(base + "/health", timeout=2.0)
+    http_down = not (isinstance(health, dict) and health.get("ok"))
+    if http_down:
+        err = health.get("error") or "HTTP {}".format(health.get("http"))
+        print("GET /health: فشل — {}".format(err))
+    else:
+        print("GET /health: نجح (api={}، uptime={}s، أوامر منفذة={})".format(
+            health.get("api"), health.get("uptime_s"), health.get("commands_done")))
+
+    # ٣) رمز الإقران — وجوده وطوله فقط (لا يُطبع أبداً)
+    try:
+        token = secrets_store.get_control_token()
+    except Exception:
+        token = None
+    print("رمز الإقران في الوكيل: " +
+          ("موجود ({} حرفاً)".format(len(str(token))) if token else "غير مضبوط"))
+
+    # ٤) اتصال التطبيق (خدمة التحكم على 8080)
+    print("تطبيق إيكو (8080/ping): " + ("متصلاً" if daemon.app_ping() else "غير متصل"))
+
+    # ٥) آخر أسطر السجل عند العطل
+    if http_down:
+        size, tail = daemon.daemon_log_tail(8)
+        if tail:
+            print("آخر أسطر ~/eiko-daemon.log (~{}KB):".format(int(size) / 1000))
+            for line in tail.splitlines():
+                print("  " + line)
+
+    # ٦) الحكم النهائي
+    print("-" * 50)
+    if not http_down:
+        api = health.get("api")
+        if api != daemon.API_VERSION:
+            print("الحكم: نسخة الوكيل أقدم من واجهة التطبيق (api {} ≠ {}).".format(api, daemon.API_VERSION))
+            print("الإصلاح: cd ~/eiko/termux && git pull ثم:")
+            print("  python eiko.py --daemon-stop && python eiko.py --daemon-start")
+        elif not token:
+            print("الحكم: الوكيل يعمل بلا رمز إقران — التطبيق سيرفض كل أمر (401).")
+            print("الإصلاح: انسخ الرمز من شاشة الإقران في تطبيق إيكو ثم:")
+            print("  python eiko.py --pair-token <الرمز>")
+        else:
+            print("الحكم: الجسر سليم من جهة Termux — إن أظهر التطبيق «متوقف» فالسبب فيه:")
+            print("  ١) حدّث التطبيق من أحدث إصدار في phone-ai-agent-releases")
+            print("  ٢) أعد الإقران إن تغيّر الرمز: python eiko.py --pair-token <الرمز>")
+    elif pid_live:
+        print("الحكم: عملية الوكيل حية لكنها لا تخدم {} — احتمالات:".format(base))
+        print("  ١) انهيار داخلي أو حلقة إعادة تشغيل — راجع السجل أعلاه")
+        print("  ٢) منفذ مختلف: راجع daemon_port في termux/config.json")
+        print("  ٣) نسخة قديمة: cd ~/eiko/termux && git pull ثم أعد التشغيل")
+    else:
+        print("الحكم: لا عملية وكيل تخدم المنفذ. إشعار Termux «الوكيل جاهز»")
+        print("يصدره المشرف eiko-daemon.sh حتى لو كانت عملية بايثون تنهار")
+        print("دورياً — فهو ليس دليلاً على أن الجسر يعمل. المرتبة حسب الشيوع:")
+        print("  ١) نسخة قديمة على الهاتف: cd ~/eiko/termux && git pull")
+        print("  ٢) اعتمادات ناقصة: pip install -r requirements.txt")
+        print("  ٣) انهيار متكرر: راجع ~/eiko-daemon.log أعلاه")
+        print("بعد الإصلاح: python eiko.py --daemon-stop && python eiko.py --daemon-start")
+
+
 # ================= المحادثة النصية =================
 
 def interactive_mode(use_replay=True, verbose=False):
@@ -1409,6 +1497,8 @@ def main():
                         help="(M2) إيقاف الوكيل الدائم")
     parser.add_argument("--daemon-status", action="store_true", dest="daemon_status",
                         help="(M2) حالة الوكيل الدائم: نبضات، بطارية، اتصال التطبيق")
+    parser.add_argument("--doctor", action="store_true", dest="doctor_cmd",
+                        help="تشخيص جسر التطبيق ↔ الوكيل: /health + المنفذ + الرمز + السجل + حكم نهائي")
     parser.add_argument("--wake-test", action="store_true", dest="wake_test",
                         help="(M3) فحص خدمة كلمة التنبيه «يا إيكو» في التطبيق")
     parser.add_argument("--wake-calibrate", action="store_true", dest="wake_calibrate",
@@ -1477,6 +1567,9 @@ def main():
         return
     if args.daemon_status:
         daemon_status_print()
+        return
+    if args.doctor_cmd:
+        doctor()
         return
     if args.daemon:
         daemon_mode()

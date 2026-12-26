@@ -1,8 +1,10 @@
 package com.eiko.app
 
 import androidx.appcompat.app.AppCompatActivity
+import android.content.Intent
 import android.os.Bundle
 import android.widget.TextView
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import kotlin.math.roundToInt
 
@@ -10,6 +12,9 @@ import kotlin.math.roundToInt
  * الجزء 2 — شاشة الإعدادات:
  * - حساسية كلمة التنبيه (حد السكون RMS): نفس القيمة التي تقرأها الخدمة
  *   من WakeWordService.silenceRms — أو المعايرة الذكية من Termux.
+ * - الاستماع المستمر (بلا «يا إيكو»): مفتاح واحد — كل جملة تُقطّع بالسكون
+ *   وتُسلَّم صوتاً للوكيل (المشكلة 2). عند التبديل تُعاد تشغيل خدمة كلمة
+ *   التنبيه فوراً: الحلقة تقرأ الوضع من جديد ويعكس الإشعار نصه.
  * - فاصل فحص التحديثات (ساعات): يخزَّن ويعيد جدولة WorkManager فوراً.
  * - إعدادات الوكيل (التأكيدات/المحروسة/الأسماء البديلة) تُوضَّح بأنها
  *   في termux/config.json — لا نكررها هنا حتى لا تنفصل الحقيقة عن الأمان.
@@ -24,6 +29,7 @@ class SettingsActivity : AppCompatActivity() {
         val sensitivitySlider = findViewById<Slider>(R.id.sliderWakeSensitivity)
         val frequencyValue = findViewById<TextView>(R.id.updateFrequencyValue)
         val frequencySlider = findViewById<Slider>(R.id.sliderUpdateFrequency)
+        val continuousSwitch = findViewById<MaterialSwitch>(R.id.switchContinuousListen)
 
         // القيم الحالية — مقرّبة لخطوة المنزلق (قيمة معايَرة كسرية قد تهوي الخدمة)
         val currentSensitivity = WakeWordService.silenceRms(this).toFloat()
@@ -31,6 +37,18 @@ class SettingsActivity : AppCompatActivity() {
         sensitivitySlider.value = snapped
         sensitivityValue.text = getString(R.string.settings_wake_sensitivity) + ": " +
                 snapped.toInt()
+
+        // الاستماع المستمر: نفس ملف تفضيلات الخدمة (مفتاح واحد مضمون) —
+        // التبديل يعيد تشغيل الخدمة (إن كانت تعمل) ليمسّ الوضع فوراً
+        // ويعكس الإشعار النص الجديد؛ إطفاؤها يُكتشف داخل حلقتها أيضاً.
+        continuousSwitch.isChecked = WakeWordService.continuousMode(this)
+        continuousSwitch.setOnCheckedChangeListener { _, checked ->
+            WakeWordService.setContinuousMode(this@SettingsActivity, checked)
+            if (WakeWordService.active) {
+                stopService(Intent(this@SettingsActivity, WakeWordService::class.java))
+                WakeWordService.requestStart(this@SettingsActivity)
+            }
+        }
 
         val hours = UpdateScheduler.intervalHours(this)
         val hoursF = hours.toFloat().coerceIn(

@@ -77,9 +77,13 @@ class WakeWordService : Service() {
         private const val KEY_PHRASES = "wake_phrases"
         private const val KEY_SILENCE_RMS = "wake_silence_rms"
 
+        // الاستماع المستمر (بلا كلمة تنبيه) — المفتاح عمّان لشاشة الإعدادات
+        private const val KEY_CONTINUOUS = "wake_continuous"
+
         // الجزء 2 — مفتاحا التخزين علنان لشاشة الإعدادات (نفس المكان الذي تقرأه الخدمة)
         const val PREFS_NAME = PREFS
         const val KEY_SILENCE_NAME = KEY_SILENCE_RMS
+        const val KEY_CONTINUOUS_NAME = KEY_CONTINUOUS
 
         private const val DEFAULT_PHRASES = "eiko,echo,eko,yeko"
         private const val DEFAULT_SILENCE_RMS = 700.0
@@ -101,6 +105,16 @@ class WakeWordService : Service() {
         fun setEnabled(context: Context, value: Boolean) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_ENABLED, value).apply()
+        }
+
+        /** الاستماع المستمر بلا كلمة تنبيه — كل جملة تُقطّع بالسكون وتُسلّم صوتاً للوكيل */
+        fun continuousMode(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_CONTINUOUS, false)
+
+        fun setContinuousMode(context: Context, value: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_CONTINUOUS, value).apply()
         }
 
         fun phrases(context: Context): List<String> =
@@ -128,6 +142,7 @@ class WakeWordService : Service() {
             return JSONObject()
                 .put("running", srv?.isRunning ?: false)
                 .put("engine", "vosk")
+                .put("continuous", continuousMode(context))
                 .put("model_ok", modelDir(context) != null)
                 .put("model_path", modelDir(context)?.absolutePath ?: "")
                 .put("phrases", JSONArray(phrases(context)))
@@ -287,6 +302,14 @@ class WakeWordService : Service() {
         var lastModelAttempt = 0L
 
         while (!stopFlag) {
+            // الاستماع المستمر (بلا كلمة تنبيه): يُفحص كل دورة — يكفي إطفاء/تشغيل
+            // المفتاح من الإعدادات (والخدمة تعاد هناك أيضاً كتغذية فورية). دورة
+            // الاستماع المستمر تخرج وحدها عند إطفاء الوضع فتُكمل بكلمة التنبيه.
+            if (continuousMode(this)) {
+                continuousListenLoop()
+                if (stopFlag) break
+                continue
+            }
             val dir = modelDir(this)
             if (dir == null) {
                 lastError = "نموذج كلمة التنبيه غير موجود (wake-model)"
@@ -344,6 +367,7 @@ class WakeWordService : Service() {
                 isRunning = true
                 audioRecord.startRecording()
                 val buf = ByteArray(4096)
+                var prefChecks = 0
                 while (!stopFlag) {
                     // البوابات: بطارية منخفضة أو مكالمة → توقف مؤقت (نوم يقبل الإيقاف)
                     val battery = batteryPct(this)
@@ -356,6 +380,13 @@ class WakeWordService : Service() {
                         am.mode == AudioManager.MODE_IN_COMMUNICATION) {
                         stopAwareSleep(2000)
                         continue
+                    }
+                    // كل ~6 ثوان: هل شُغّل الاستماع المستمر من الإعدادات؟
+                    // (خطة احتياط إن فشلت إعادة تشغيل الخدمة هناك)
+                    prefChecks++
+                    if (prefChecks >= 50) {
+                        prefChecks = 0
+                        if (continuousMode(this)) break
                     }
                     val n = audioRecord.read(buf, 0, buf.size)
                     if (n <= 0) {
@@ -381,6 +412,109 @@ class WakeWordService : Service() {
                 try { audioRecord?.release() } catch (_: Exception) {}
                 isRunning = false
             }
+        }
+    }
+
+    // ================= الاستماع المستمر (بلا كلمة تنبيه) =================
+
+    /**
+     * وضع الاستماع المستمر (بلا «يا إيكو»): كل جملة تُقطّع بنفس حد السكون
+     * (RMS أقل من العتبة 1.5 ثانية، أو 8 ثوان حداً أقصى) ثم تُسلَّم صوتاً
+     * للوكيل على 8090 — هو يفكها بـ vosk/whisper في Termux. المزايا:
+     *  - بلا نموذج Vosk في التطبيق (mode الشاشة الرئيسية بلا استيراد).
+     *  - بلا المتعرف الصوتي للنظام — الميكروفون بيد هذه الخدمة وحدها
+     *    فلا تعارض مع Termux:API.
+     *  - القرار النقي (متى تنتهي الجملة) في WakeAudio.segmentVerdict — مختبر.
+     * يخرج فقط عند: التوقف، أو إطفاء الوضع من الإعدادات (تُعاد الخدمة
+     * فتدخل مسار كلمة التنبيه من جديد).
+     */
+    private fun continuousListenLoop() {
+        lastError = ""
+        val bufSize = maxOf(AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
+        var audioRecord: AudioRecord? = null
+        try {
+            audioRecord = AudioRecord(
+                MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 2)
+            if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                lastError = "تعذر فتح الميكروفون"
+                isRunning = false
+                stopAwareSleep(5000)
+                return
+            }
+            isRunning = true
+            audioRecord.startRecording()
+            val buf = ByteArray(3200)                     // 200ms في كل قراءة
+            val bytesPerMs = SAMPLE_RATE / 1000 * 2
+            val threshold = silenceRms(this)
+            DeviceControlService.log("الاستماع المستمر: يعمل — كل جملة (فوق 0.5 ثانية) تصير أمراً")
+
+            while (!stopFlag) {
+                // بوابات الاستئناف نفسها: بطارية منخفضة / مكالمة
+                val battery = batteryPct(this)
+                if (battery != null && battery < BATTERY_MIN) {
+                    stopAwareSleep(30000)
+                    continue
+                }
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                if (am.mode == AudioManager.MODE_IN_CALL ||
+                    am.mode == AudioManager.MODE_IN_COMMUNICATION) {
+                    stopAwareSleep(2000)
+                    continue
+                }
+                // أطفأ المستخدم الوضع من الإعدادات؟ اخرج للحلقة الخارجية
+                if (!continuousMode(this)) break
+
+                // ١) انتظر بداية كلام — نافذة أعلى من حد السكون
+                var n = audioRecord.read(buf, 0, buf.size)
+                if (n <= 0) {
+                    stopAwareSleep(100)
+                    continue
+                }
+                if (WakeAudio.rms16(buf, n) < threshold) continue
+
+                // ٢) سجّل الجملة حتى حد السكون أو الحد الأقصى
+                val pcm = ByteArrayOutputStream()
+                pcm.write(buf, 0, n)
+                var totalMs = n / bytesPerMs.toLong()
+                var silenceMs = 0L
+                val startedAt = SystemClock.elapsedRealtime()
+                while (totalMs < MAX_COMMAND_MS && !stopFlag) {
+                    n = audioRecord.read(buf, 0, buf.size)
+                    if (n <= 0) break
+                    pcm.write(buf, 0, n)
+                    totalMs += n / bytesPerMs.toLong()
+                    val windowMs = n / bytesPerMs.toLong()
+                    if (WakeAudio.rms16(buf, n) < threshold) silenceMs += windowMs else silenceMs = 0
+                    when (WakeAudio.segmentVerdict(
+                            totalMs, silenceMs, pcm.size(),
+                            MAX_COMMAND_MS.toLong(), SILENCE_STOP_MS.toLong())) {
+                        WakeAudio.SegmentVerdict.RECORD -> {}
+                        WakeAudio.SegmentVerdict.DELIVER -> {
+                            // ٣) نغمة تأكيد ثم تسليم الصوت للوكيل (يفكه في Termux)
+                            try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).let {
+                                it.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                                SystemClock.sleep(150); it.release() }
+                            } catch (_: Exception) {}
+                            val wav = WakeAudio.buildWav(pcm.toByteArray())
+                            if (deliverCommand(null, wav)) {
+                                commandsSent.incrementAndGet()
+                                DeviceControlService.log("الاستماع المستمر: سُلّمت جملة للوكيل ✓")
+                            }
+                            break   // انتهت الجملة — عُد لانتظار الجملة التالية
+                        }
+                        WakeAudio.SegmentVerdict.DROP -> break   // نبضة ضجيج — تجاهل وانتظر
+                    }
+                    if (SystemClock.elapsedRealtime() - startedAt > MAX_COMMAND_MS + 300) break
+                }
+            }
+        } catch (e: Exception) {
+            lastError = "خطأ في حلقة الاستماع المستمر: ${e.message}"
+            stopAwareSleep(3000)
+        } finally {
+            try { audioRecord?.release() } catch (_: Exception) {}
+            isRunning = false
         }
     }
 
@@ -720,9 +854,13 @@ class WakeWordService : Service() {
             if (android.os.Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         val builder = if (android.os.Build.VERSION.SDK_INT >= 26)
             Notification.Builder(this, CHANNEL_ID) else @Suppress("DEPRECATION") Notification.Builder(this)
+        // وضع الاستماع المستمر: نص الإشعار يعكس الوضع (بلا كلمة تنبيه)
+        val continuous = continuousMode(this)
         val notification = builder
-            .setContentTitle("إيكو يستمع لـ «يا إيكو»")
-            .setContentText("قل: يا إيكو ثم أمرك — البطارية أقل من 15% يوقفه مؤقتاً")
+            .setContentTitle(if (continuous) "إيكو يستمع باستمرار" else "إيكو يستمع لـ «يا إيكو»")
+            .setContentText(if (continuous)
+                "تكلم بأمرك مباشرة — كل جملة تُسلَّم للوكيل"
+                else "قل: يا إيكو ثم أمرك — البطارية أقل من 15% يوقفه مؤقتاً")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
             .setOngoing(true)

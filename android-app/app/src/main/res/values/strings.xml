@@ -163,6 +163,8 @@
     <string name="settings_update_frequency">فحص التحديثات كل (ساعات)</string>
     <string name="settings_agent_side">إعدادات الوكيل (من Termux):</string>
     <string name="settings_agent_hint">التأكيدات (confirm_words) والتطبيقات المحروسة (protected_apps) وأسماء جهات الاتصال (user_aliases) تُدار في ~/eiko/config.json خارج التطبيق — الأمان يبقى في ملف واحد لا يدخله شيء من الخارج.</string>
+    <string name="settings_continuous_title">استماع مستمر بلا كلمة التنبيه</string>
+    <string name="settings_continuous_hint">كل جملة (فوق نصف ثانية) تُقطَّع عند 1.5 ثانية سكون وتُسلَّم صوتاً للوكيل — يفكها بـ vosk/whisper في Termux. بلا نموذج كلمة تنبيه في التطبيق، والميكروفون بيد هذه الخدمة وحدها (لا تعارض مع Termux:API). البطارية أقل من 15% أو مكالمة توقفه مؤقتاً.</string>
 
     <!-- شاشة السجل -->
     <string name="history_title">سجل العمليات</string>

@@ -68,7 +68,7 @@ object BridgeClient {
 
     /** الإجراء المقترح لكل صنف (نص إشعار الفشل) */
     fun outcomeDetail(outcome: Outcome): String = when (outcome) {
-        is Outcome.Dead -> "اضغط «تشغيل الوكيل»، أو في Termux: python eiko.py --daemon-start"
+        is Outcome.Dead -> "اضغط «تشغيل الوكيل»، أو في Termux: python eiko.py --daemon-start — وللتشخيص: python eiko.py --doctor"
         is Outcome.Unauthorized -> "انسخ الرمز من التطبيق ثم في Termux: python eiko.py --pair-token <الرمز>"
         is Outcome.OldDaemon -> "في Termux: cd ~/eiko/termux && git pull ثم أعد المحاولة"
         is Outcome.HttpError -> "أعد المحاولة — إن تكرر راجع ~/eiko-daemon.log في Termux"

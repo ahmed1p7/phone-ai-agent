@@ -49,4 +49,25 @@ object WakeAudio {
         }
         return kotlin.math.sqrt(sum / n)
     }
+
+    // ================= الاستماع المستمر (بلا كلمة تنبيه) =================
+
+    /** قرار قطّاعة الجملة: واصل التسجيل، سلّم الجملة، أو تجاهل (ضجيج) */
+    enum class SegmentVerdict { RECORD, DELIVER, DROP }
+
+    /**
+     * قرار نهاية الجملة في وضع الاستماع المستمر (نقي — يُختبر بلا أندرويد).
+     * يُقيَّم بعد كل نافذة قراءة (200ms):
+     *  - وصل السكون المتصل للحد (1.5 ثانية) أو الحد الأقصى (8 ثوان):
+     *    PCM كافٍ (≥ 0.5 ثانية صوت) → DELIVER، وإلا → DROP (نبضة ضجيج).
+     *  - ما زلنا داخل الجملة → RECORD.
+     * minBytes الافتراضي 16000 بايت = نصف ثانية عند 16kHz/16-بت أحادي.
+     */
+    fun segmentVerdict(totalMs: Long, silenceMs: Long, bytes: Int,
+                       maxMs: Long = 8000, silenceStopMs: Long = 1500,
+                       minBytes: Int = 16000): SegmentVerdict {
+        if (silenceMs >= silenceStopMs || totalMs >= maxMs)
+            return if (bytes >= minBytes) SegmentVerdict.DELIVER else SegmentVerdict.DROP
+        return SegmentVerdict.RECORD
+    }
 }
