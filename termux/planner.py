@@ -296,3 +296,56 @@ def plan(task, screen, apps, hints=None):
             # نص متاح؟ رائع. ليس متاحاً؟ نتركه للطبقات الأعلى (قد يكون سيظهر بعد فتح تطبيق)
             pass
     return steps or None
+
+
+# ================= v2 القسم 12.2 — ضغط السياق ثلاثي المستويات =================
+
+def _truncate_tool_outputs(text, tail_chars=200):
+    """(1) اقتطاع مخرجات الأدوات القديمة: آخر 200 حرف من كل نتيجة أداة قديمة."""
+    if not text or len(text) <= tail_chars:
+        return text
+    return "…" + text[-int(tail_chars):]
+
+
+def compress_context(history, max_tokens=1200, summarize_fn=None):
+    """
+    ضغط السياق قبل كل استدعاء للنموذج المحلي (12.2) — دالة نقية على النص:
+    1) اقتطاع مخرجات الأدوات القديمة (آخر 200 حرف).
+    2) نافذة منزلقة: آخر 5 تفاعلات كاملة فقط.
+    3) تلخيص: إن بقي السياق أطول من max_tokens (كلمة≈حرف/2 عربي) نلخّص
+       الأقدم بالنموذج المحلي إن أُعطي summarize_fn، وإلا نقتطع بشدة.
+    """
+    if not history:
+        return ""
+    lines = [str(x) for x in (history.split("\n") if isinstance(history, str)
+                              else history)]
+    # (1) و(2): قسّم لتفاعلات بالسطور الفارغة/الخطوات، أبقِ آخر 5
+    interactions, current = [], []
+    for line in lines:
+        if line.strip() and not line.startswith("خطوة") and not line.startswith("تحذير"):
+            current.append(line)
+        else:
+            if current:
+                interactions.append("\n".join(current))
+                current = []
+            if line.strip():
+                current = [line]
+    if current:
+        interactions.append("\n".join(current))
+    kept = interactions[-5:]
+    # اقتطاع كل تفاعلة قديمة (غير الأخيرة) إلى آخر 200 حرف
+    if len(kept) > 1:
+        kept = [_truncate_tool_outputs(x) for x in kept[:-1]] + [kept[-1]]
+    out = "\n".join(kept)
+    # (3) حد الرموز: تقدير عربي خشن (رمز ≈ 1.7 حرف)
+    if len(out) > int(max_tokens) * 1.7:
+        if summarize_fn is not None:
+            try:
+                summary = summarize_fn(out[:len(out) // 2])
+                if summary:
+                    out = str(summary)[:800] + "\n…\n" + kept[-1][-400:]
+            except Exception:
+                pass
+        if len(out) > int(max_tokens) * 1.7:
+            out = out[-int(max_tokens) * 1.7:]
+    return out

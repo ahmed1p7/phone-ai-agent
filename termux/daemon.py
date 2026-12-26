@@ -749,10 +749,17 @@ def run_daemon(on_command, port=8090, tick=30.0, status_extra=None):
             if stop_requested() or TERM_EVENT.is_set():
                 stopped = True
                 break
-            # البطارية كل 5 دقائق
+            # البطارية كل 5 دقائق (v2 12.3: تُسجَّل في performance.log)
             if time.time() - battery_at > 300:
                 battery_cache = battery_pct()
                 battery_at = time.time()
+                try:
+                    import performance
+                    performance.log_battery(
+                        battery_cache, charging=False,
+                        voice_paused=voice_paused(battery_cache))
+                except Exception:
+                    pass
             # فحص فعلي كل tick (30 ثانية): هل التطبيق حياً على 8080؟
             app_ok = app_ping()
             server.app_state = {

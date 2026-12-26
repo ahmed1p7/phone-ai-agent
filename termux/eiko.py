@@ -354,9 +354,13 @@ def _llm_loop(task, think_fn, wants_image, verbose=False, confirm_fn=None, verif
         if wants_image and image[0] is None:
             image = _capture_masked()
 
-        # تفكير
+        # تفكير — v2 12.2: ضغط السياق ثلاثي المستويات قبل كل نداء للنموذج
         try:
-            d = think_fn(screen, image, "\n".join(history[-8:]))
+            compressed_hist = planner.compress_context("\n".join(history[-8:]))
+        except Exception:
+            compressed_hist = "\n".join(history[-8:])
+        try:
+            d = think_fn(screen, image, compressed_hist)
         except Exception as e:
             print("خطأ من النموذج: " + str(e))
             break
@@ -487,6 +491,14 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     print("=" * 48)
     print("المهمة: " + task)
     print("=" * 48)
+
+    # v2 القسم 12.1 — قرار التوجيه قبل البدء (يُعرض ويُسجَّل سببه)
+    try:
+        import router
+        _route = router.decide(task)
+        print("التوجيه: المستوى {} — {}".format(_route["level"], _route["reason"]))
+    except Exception:
+        pass
 
     # M6 — توضيح نقص المعطيات: «أرسل رسالة» بلا مستلم → نسأل ثم نكمل الأمر بالجواب
     question = planner.clarify(task)
@@ -1611,6 +1623,15 @@ def main():
         for code, name, ok, why in _layer_status():
             print("  ({}) {:<28} [{}] {}".format(
                 code, name, "جاهزة" if ok else "غير متاحة", why))
+        # v2 12.1 — مستويات التوجيه (router)
+        try:
+            import router
+            print("توجيه النماذج (router):")
+            for lvl, name, ok, why in router.levels_status():
+                print("  (م{}) {:<28} [{}] {}".format(
+                    lvl, name, "جاهز" if ok else "معطّل", why))
+        except Exception:
+            pass
         return
 
     if args.report is not None:

@@ -106,6 +106,24 @@ def log_run(task, layer, ms, ok, steps=0, note=""):
         pass  # السجل مهم لكنه لا يوقف العمل أبداً
 
 
+def log_battery(pct, charging=False, voice_paused=False):
+    """v2 12.3 — استهلاك البطارية في نفس السجل (سطر مستقل كل فحص)"""
+    if pct is None:
+        return
+    paths.ensure_dirs()
+    try:
+        with open(paths.PERF_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "t": round(time.time(), 3),
+                "battery_pct": int(pct),
+                "charging": bool(charging),
+                "voice_paused": bool(voice_paused),
+                "note": "battery",
+            }, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
 def _read_log():
     rows = []
     try:
