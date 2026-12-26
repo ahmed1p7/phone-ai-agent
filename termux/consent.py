@@ -152,13 +152,33 @@ def check(tool_name, scope="", confirm_fn=None, prompt_extra=""):
     if not ok:
         record_decision(tool_name, scope, False)
         return False
-    # 3 موافقات على نفس النطاق → تصريح دائم، وإلا موافقة مؤقتة لهذه الجلسة
+    # الموافقة مؤقتة لمرة واحدة (هذه المهمة فقط): الموافقة الثالثة على نفس
+    # النطاق تصنع تصريحاً دائماً (expires_at = NULL) فلا يُسأل المستخدم مجدداً.
     n = _approvals_count(tool_name, scope)
-    ttl = None if n + 1 >= _APPROVALS_FOR_PERMANENT else 6.0
-    record_decision(tool_name, scope, True, ttl_hours=ttl)
-    if ttl is None:
-        print("تصريح دائم: {} لن يُسأل عنه مجدداً (نطاق {})".format(tool_name, scope))
+    permanent = (n + 1) >= _APPROVALS_FOR_PERMANENT
+    _record_grant(tool_name, scope, permanent)
+    if permanent:
+        print("تصريح دائم: {} لن يُسأل عن النطاق {} مجدداً".format(tool_name, scope))
     return True
+
+
+def _record_grant(tool_name, scope, permanent):
+    init()
+    now = time.time()
+    # دائم: expires_at = 0 — ومرة واحدة غير دائمة: صالحة ثانيتين لهذه المهمة
+    expires = 0 if permanent else now + 2.0
+    with DB_CONN() as c:
+        c.execute(
+            "INSERT INTO consents (tool_name, scope, granted, granted_at, expires_at) "
+            "VALUES (?,?,?,?,?)",
+            (str(tool_name), str(scope), 1, now, expires))
+    try:
+        import audit
+        audit.log("consent:" + str(tool_name),
+                  {"scope": str(scope), "granted": True, "permanent": permanent},
+                  True, "نطاق {}".format(scope))
+    except Exception:
+        pass
 
 
 def consents_list():
