@@ -347,5 +347,5 @@ def compress_context(history, max_tokens=1200, summarize_fn=None):
             except Exception:
                 pass
         if len(out) > int(max_tokens) * 1.7:
-            out = out[-int(max_tokens) * 1.7:]
+            out = out[-int(int(max_tokens) * 1.7):]
     return out

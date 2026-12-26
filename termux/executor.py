@@ -225,13 +225,15 @@ def _resolve_app_name(name, do_fn):
         return None
 
 
-def run_program(program, context, do_fn, screen_fn=None, verbose=False):
+def run_program(program, context, do_fn, screen_fn=None, verbose=False,
+                 delay_between=0.2):
     """
     تنفيذ برنامج وكيلي (AEP — القسم 7.3):
     program = {preconditions, steps[{action,args,on_failure}], fallback}
     context = معاملات الأمر الحالي (يُعوّض منها {{المفتاح}}).
     الإجراءات الوكيلية (resolve_contact/execute_*) تمر عبر deep_links محلياً،
     وأي إجراء آخر يمر كما هو إلى do_fn (نفس مسار الشجرة/التطبيق).
+    delay_between: مهلة بين الخطوات (0 للطبقة 0 — هدف < 50ms).
     يرجع (نجاح, الخطوات المنفذة, الملخص, طلب_مسار_بديل).
     """
     import time as _t
@@ -325,7 +327,8 @@ def run_program(program, context, do_fn, screen_fn=None, verbose=False):
             fallback = str(program.get("fallback", "")) == "tree"
             return False, executed, "فشل خطوة «{}»: {}".format(action, res.get("error", "")), fallback
         summary_parts.append(str(res.get("detail", action + " تم")))
-        _t.sleep(0.2)
+        if delay_between:
+            _t.sleep(delay_between)
 
     return True, executed, "؛ ".join(summary_parts) or "اكتمل البرنامج", False
 

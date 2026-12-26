@@ -966,7 +966,8 @@ def _skill_fast_path(task, confirm_fn=None, verbose=False):
     except Exception:
         return None
     ok, executed, summary, wants_tree = executor.run_program(
-        program, parameters, lambda a, b: _execute(a, b, confirm_fn), verbose=verbose)
+        program, parameters, lambda a, b: _execute(a, b, confirm_fn),
+        verbose=verbose, delay_between=0.0)
     ms = (time.time() - t0) * 1000
     learning.record_skill_result(skill["skill_id"], ok)
     performance.log_run(task, "متبلورة", ms, ok, len(executed),
