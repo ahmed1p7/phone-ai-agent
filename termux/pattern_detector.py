@@ -114,3 +114,33 @@ def suggest_text(actions):
     return ("لاحظ إيكو تكرار نفس التسلسل ({} خطوة) 3 مرات خلال 24 ساعة.\n"
             "لحفظه كمهمة موثوقة سمّه وشغّل:\n"
             "  python train.py demo \"اسم_المهمة\"".format(n))
+
+
+def detect_proactive_patterns(min_repeat=3):
+    """
+    v2 القسم 11.2 — توسيع المكتشف: أنماط الاستباقية الزمنية/الحدثية من
+    episodic_memory («يتصل بأحمد كل يوم ~5 مساءً») تُخزَّن في proactive_patterns
+    (معطّلة افتراضياً حتى يوافق المستخدم). يرجع الأنماط المضافة.
+    """
+    try:
+        import proactive
+        return proactive.detect_time_patterns(min_repeat=min_repeat)
+    except Exception:
+        return []
+
+
+def promote_trusted():
+    """
+    فحص كل المهام: نقل التي حققت نجاحاً > 95% بعد 10 مرات إلى الموثوقة.
+    يرجع قائمة الأوامر التي رُقّيت الآن (لعرضها للمستخدم).
+    """
+    promoted = []
+    try:
+        with learning._conn() as c:
+            rows = c.execute("SELECT id, command FROM tasks WHERE trusted = 0").fetchall()
+        for task_id, command in rows:
+            if learning.mark_trusted_if_eligible(task_id):
+                promoted.append(command)
+    except Exception:
+        pass
+    return promoted

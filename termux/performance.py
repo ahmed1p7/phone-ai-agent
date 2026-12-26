@@ -23,6 +23,12 @@ LAYERS = {
     "هـ": "رؤية محلية (Qwen2-VL-2B)",
     # الميزة 2 — مسار الروابط العميقة المحلية (اتصال/واتساب/رسائل/مشاركة/رابط)
     "رابط": "رابط عميق محلي (اتصال/واتساب/رسائل/مشاركة)",
+    # v2 القسم 7.4 — المستوى 0: مهارة متبلورة بلا أي نموذج (0 token)
+    "متبلورة": "مهارة متبلورة (crystallized_skill — 0 نموذج)",
+    # v2 القسم 10 — أدوات الجهاز (بطارية/كشاف/منبه/حافظة/إشعارات...)
+    "أداة": "أداة جهاز مباشرة (Termux:API أو التطبيق)",
+    # v2 القسم 11 — الاستباقية
+    "استباقية": "اقتراح استباقي أو إجراء مجدول",
     # مهارات موجودة من قبل توثَّق في السجل بنفس الآلية
     "واتساب": "مهارة واتساب الكاملة (تأكيد + زر إرسال)",
     "-": "لم تنجح أي طبقة / تعذر التنفيذ",
@@ -98,6 +104,24 @@ def log_run(task, layer, ms, ok, steps=0, note=""):
             }, ensure_ascii=False) + "\n")
     except Exception:
         pass  # السجل مهم لكنه لا يوقف العمل أبداً
+
+
+def log_battery(pct, charging=False, voice_paused=False):
+    """v2 12.3 — استهلاك البطارية في نفس السجل (سطر مستقل كل فحص)"""
+    if pct is None:
+        return
+    paths.ensure_dirs()
+    try:
+        with open(paths.PERF_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "t": round(time.time(), 3),
+                "battery_pct": int(pct),
+                "charging": bool(charging),
+                "voice_paused": bool(voice_paused),
+                "note": "battery",
+            }, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
 
 
 def _read_log():

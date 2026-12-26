@@ -324,6 +324,16 @@ class DeviceControlService : AccessibilityService() {
                 "call" -> actCall(args)
                 "sms" -> actSms(args)
                 "share_text" -> actShareText(args)
+                // v2 القسم 10 — أدوات الجهاز (Termux يستدعيها عبر /action بالرمز)
+                "set_alarm" -> ToolActions.setAlarm(this, args)
+                "set_timer" -> ToolActions.setTimer(this, args)
+                "media_control" -> ToolActions.mediaControl(this, args)
+                "play_media" -> ToolActions.playMedia(this, args)
+                "open_settings_panel" -> ToolActions.openSettingsPanel(this, args)
+                "torch" -> ToolActions.torch(this, args)
+                "battery" -> ToolActions.battery(this)
+                "clipboard_get" -> ToolActions.clipboardGet(this)
+                "clipboard_set" -> ToolActions.clipboardSet(this, args)
                 else -> err("إجراء غير معروف: $action")
             }
         } catch (e: Exception) {

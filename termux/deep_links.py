@@ -349,6 +349,15 @@ def handle(task, phone=phone, confirm_fn=None, verbose=False):
     except Exception:
         pass
 
+    # v2 القسم 13.4 — تدقيق الأنواع الحساسة في logs/audit.log
+    if kind in ("call", "sms", "whatsapp", "share"):
+        try:
+            import audit
+            audit.log("deep_link:" + kind, args, ok,
+                      summary[:200] if isinstance(summary, str) else "")
+        except Exception:
+            pass
+
     # تخزين المسار الناجح في الذاكرة (الطبقة أ تعيده لاحقاً في < 50ms)
     if ok and executed:
         try:

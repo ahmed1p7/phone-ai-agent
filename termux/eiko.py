@@ -273,6 +273,10 @@ def _layer_status():
     """حالة جاهزية الطبقات الخمس — تعرض بـ: python eiko.py --layers"""
     learning.init()
     try:
+        n_cry = len(learning.crystallized_skill_names())
+    except Exception:
+        n_cry = 0
+    try:
         with learning._conn() as c:
             n_tasks = c.execute("SELECT COUNT(*) FROM tasks WHERE success=1").fetchone()[0]
     except Exception:
@@ -287,6 +291,8 @@ def _layer_status():
     except Exception:
         tree_ok, tree_why = False, "تطبيق إيكو غير متصل"
     return [
+        ("0", "مهارة متبلورة (v2 — 0 نموذج)", n_cry > 0,
+         "{} مهارة متبلورة تنفَّذ في < 50ms".format(n_cry)),
         ("أ", "مهمة محفوظة", True, "{} مهمة ناجحة محفوظة".format(n_tasks)),
         ("ب", "شجرة العناصر + بحث نصي", tree_ok, tree_why),
         ("ج", "نصي محلي Qwen2.5-1.5B", text_ok, text_why),
@@ -348,9 +354,13 @@ def _llm_loop(task, think_fn, wants_image, verbose=False, confirm_fn=None, verif
         if wants_image and image[0] is None:
             image = _capture_masked()
 
-        # تفكير
+        # تفكير — v2 12.2: ضغط السياق ثلاثي المستويات قبل كل نداء للنموذج
         try:
-            d = think_fn(screen, image, "\n".join(history[-8:]))
+            compressed_hist = planner.compress_context("\n".join(history[-8:]))
+        except Exception:
+            compressed_hist = "\n".join(history[-8:])
+        try:
+            d = think_fn(screen, image, compressed_hist)
         except Exception as e:
             print("خطأ من النموذج: " + str(e))
             break
@@ -427,13 +437,49 @@ def run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             print("الأسماء البديلة: " + resolved)
             task = resolved
 
+    # v2 القسم 9.2 — تفضيل الأداة من الحقائق الدلالية («أرسل لأحمد» → واتساب)
+    try:
+        import memory_layers
+        preferred = memory_layers.prefer_channel(task)
+        if preferred != task:
+            print("من الحقائق الدلالية: " + preferred)
+            task = preferred
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
     # M7B — تسجيل الأمر في السياق (آخر ٥) قبل التنفيذ
     context_mod.record_command(task, success=None)
+
+    # v2 القسم 8.3 — قبل كل مهمة: طبّق اقتراحات الانعكاس المتكررة تلقائياً
+    try:
+        _applied = learning.auto_apply_reflections()
+        for _a in _applied:
+            print("انعكاس: " + _a)
+    except Exception:
+        pass
 
     result = _run_task(task, use_replay=use_replay, verbose=verbose, confirm_fn=confirm_fn)
     try:
         context_mod.finish_command(task, result.get("summary", ""), result.get("success"))
         context_mod.record_app_run(phone.LAST_ACTIVE_PACKAGE, result.get("success"))
+    except Exception:
+        pass
+    # v2 القسم 7.2 — تجريد المهمة إلى مهارة (عدّادات/تبلور/عزل) بعد كل تنفيذ
+    try:
+        learning.observe_task(task, result)
+    except Exception:
+        pass
+    # v2 القسم 9 — الذاكرة العرضية (تُفعّل عند توفر memory_layers)
+    try:
+        import memory_layers
+        memory_layers.record_episode(task, result, context={"layer": result.get("layer", "")})
+        # 9.2 — استخلاص الحقائق بعد النجاح + مسح الذاكرة العاملة بعد كل مهمة
+        memory_layers.extract_facts(task, result)
+        memory_layers.wm_purge()
+    except ImportError:
+        pass
     except Exception:
         pass
     return result
@@ -445,6 +491,14 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     print("=" * 48)
     print("المهمة: " + task)
     print("=" * 48)
+
+    # v2 القسم 12.1 — قرار التوجيه قبل البدء (يُعرض ويُسجَّل سببه)
+    try:
+        import router
+        _route = router.decide(task)
+        print("التوجيه: المستوى {} — {}".format(_route["level"], _route["reason"]))
+    except Exception:
+        pass
 
     # M6 — توضيح نقص المعطيات: «أرسل رسالة» بلا مستلم → نسأل ثم نكمل الأمر بالجواب
     question = planner.clarify(task)
@@ -475,16 +529,25 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
         print("مرفوض: " + reason)
         return {"success": False, "summary": "مرفوض أمنياً: " + reason}
     if decision == "ask":
-        ok = confirm_fn(reason) if confirm_fn is not None else security.confirm(reason)
-        if not ok:
+        # v2 القسم 13.1 — بوابة الموافقة الصريحة: سؤال واحد لكل نطاق جديد
+        # («تسمح لي أتصل بأحمد؟»)، وبعد 3 موافقات يصبح تصريحاً دائماً.
+        allowed = _consent_gate(task, reason, confirm_fn)
+        if not allowed:
             print("ألغيت المهمة قبل البدء.")
-            return {"success": False, "summary": "ألغاها المستخدم"}
+            return {"success": False, "summary": "ألغاها المستخدم (رفض النطاق)"}
 
     max_steps = int(security.CONFIG.get("max_steps", 12))
     sim_threshold = float(security.CONFIG.get("replay_similarity", 0.85))
     screen_size = None
     last_app = ""
     apps_list = []
+
+    # ============ v2 المستوى 0 — مهارة متبلورة (0 نموذج — الهدف < 50ms) ============
+    # القسم 7.4: crystallized skill تنفَّذ مباشرة بلا أي استدعاء نموذج
+    if use_replay:
+        fast = _skill_fast_path(task, confirm_fn=confirm_fn, verbose=verbose)
+        if fast is not None:
+            return fast
 
     # ============ (أ) مطابقة مهمة محفوظة — الهدف < 50ms ============
     if use_replay:
@@ -558,6 +621,23 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             print(answer)
             voice.speak(answer)
             return {"success": True, "summary": answer, "layer": "أداة محلية"}
+
+    # ============ v2 القسم 10 — أدوات الجهاز المباشرة (المستوى 0/1 بلا نموذج) ============
+    try:
+        import tools.registry as _tools_reg
+        _tool, _tool_args = _tools_reg.match_command(task)
+    except Exception:
+        _tool, _tool_args = None, None
+    if _tool is not None:
+        from tools.base import run_tool
+        print("(أداة) {} {}".format(_tool.name,
+                                    json.dumps(_tool_args or {}, ensure_ascii=False)))
+        res = run_tool(_tool, _tool_args or {}, confirm_fn=confirm_fn, task_text=task)
+        summary = res.get("detail") or res.get("error", "") or "انتهى"
+        print(summary)
+        voice.speak(summary)
+        return {"success": bool(res.get("ok")), "summary": summary,
+                "layer": "أداة", "tool": _tool.name}
 
     # ============ M7C — قراءة الشاشة صوتاً (شجرة العناصر — بلا أي نموذج) ============
     if len(_intents) == 1 and _intents[0].get("intent") == "read_screen":
@@ -864,6 +944,67 @@ def _promote_and_suggest():
         print("موثوقة: «{}» نجحت >95% بعد 10 مرات — تُنفَّذ دائماً من الذاكرة.".format(cmd))
 
 
+def _skill_fast_path(task, confirm_fn=None, verbose=False):
+    """
+    v2 القسم 7.4 — المستوى 0: مهارة متبلورة (success_rate >= 0.90 و >= 5):
+    تنفيذ برنامجها الوكيلي فوراً بلا أي نموذج (0 token) — الهدف < 50ms،
+    وتُسجَّل بطبقة «متبلورة» (layer: crystallized_skill في performance.log).
+    يرجع dict نتيجة أو None (ليست متبلورة/فشلت وطلبت مسار الشجرة).
+    """
+    try:
+        name, parameters = learning.abstract_skill(task)
+    except Exception:
+        return None
+    if not name:
+        return None
+    skill = learning.find_skill(name, parameters)
+    if not skill or not skill.get("crystallized"):
+        return None
+    t0 = time.time()
+    try:
+        program = json.loads(skill.get("execution_program") or "{}")
+    except Exception:
+        return None
+    ok, executed, summary, wants_tree = executor.run_program(
+        program, parameters, lambda a, b: _execute(a, b, confirm_fn),
+        verbose=verbose, delay_between=0.0)
+    ms = (time.time() - t0) * 1000
+    learning.record_skill_result(skill["skill_id"], ok)
+    performance.log_run(task, "متبلورة", ms, ok, len(executed),
+                        "layer: crystallized_skill")
+    if verbose or ok:
+        print("مستوى 0: مهارة متبلورة «{}» — {} ({:.0f}ms)".format(
+            name, "نجاح" if ok else "فشل", ms))
+    if wants_tree and not ok:
+        # البرنامج طلب المسار البديل (شجرة العناصر) — دع الطبقات تكمل
+        return None
+    return {"success": ok, "summary": summary, "layer": "متبلورة",
+            "steps": executed, "skill": name}
+
+
+def _consent_gate(task, reason, confirm_fn=None):
+    """
+    v2 13.1 — بوابة موافقة النطاق للأوامر الحساسة (ask):
+    اشتقاق النطاق (call:أحمد) → إن كان نوعاً حساساً: سؤال واحد لكل نطاق يُسجل
+    في consents و3 موافقات تمنح تصريحاً دائماً. النطاق غير القابل للتجريد يبقى
+    على السلوك القديم (سؤال كل مرة) — لا تخطٍّ للفحص الأمني أبداً.
+    """
+    try:
+        import consent
+        scope = consent.scope_for(task)
+        kind = scope.split(":", 1)[0] if ":" in scope else ""
+        if kind and consent.is_sensitive(kind):
+            return consent.check(kind, scope=scope, confirm_fn=confirm_fn,
+                                 prompt_extra=reason)
+    except ImportError:
+        pass
+    except Exception:
+        pass
+    if confirm_fn is not None:
+        return bool(confirm_fn(reason))
+    return bool(security.confirm(reason))
+
+
 def _record_failure(task, reason=""):
     """
     تتبع الإخفاق (الخطوة 3 — failure_learner) + الميزة 7 — سجل انعكاس:
@@ -876,14 +1017,18 @@ def _record_failure(task, reason=""):
             print("  python train.py demo \"" + task + "\"")
     except Exception:
         pass
+    # v2 القسم 8 — انعكاس موسع: تصنيف السبب + إصلاح مقترح + ربط المهارة
     try:
-        learning.add_reflection(
-            task,
-            failure_reason=(reason or "لم تنجح أي طبقة").strip() or "لم تنجح أي طبقة",
-            suggested_fix="علّم المهمة بوضع العرض: python train.py demo",
-        )
+        learning.record_reflection(task, failure_reason=reason, failed_step="")
     except Exception:
-        pass
+        try:
+            learning.add_reflection(
+                task,
+                failure_reason=(reason or "لم تنجح أي طبقة").strip() or "لم تنجح أي طبقة",
+                suggested_fix="علّم المهمة بوضع العرض: python train.py demo",
+            )
+        except Exception:
+            pass
 
 
 # ================= وضع الاستماع الصوتي (M1) =================
@@ -1274,6 +1419,18 @@ def main():
                         help="(M4) تحديث سجل التطبيقات فوراً من الهاتف")
     parser.add_argument("--cancel", action="store_true", dest="cancel_cmd",
                         help="(M7A) إلغاء الأمر الجاري — يتوقف عند أقرب خطوة")
+    parser.add_argument("--quarantined", action="store_true", dest="quarantined_cmd",
+                        help="v2 — المهارات المعزولة (فشلت 3 مرات بعد الانعكاس) وقابلة لإعادة التفعيل")
+    parser.add_argument("--unquarantine", type=int, metavar="skill_id", dest="unquarantine_id",
+                        help="v2 — إعادة تفعيل مهارة معزولة بعد المراجعة: --unquarantine 3")
+    parser.add_argument("--tools", action="store_true", dest="tools_cmd",
+                        help="v2 — قائمة أدوات الجهاز المتاحة للنموذج المحلي (طبقة الأدوات)")
+    parser.add_argument("--patterns", nargs="*", dest="patterns_args",
+                        metavar="أمر",
+                        help="v2 — الأنماط: بلا وسائط=قائمة، أو: enable|disable|auto <id> "
+                             "أو add \"17:00\" \"اقترح الاتصال بأحمد\" أو schedule \"07:30\" \"افتح الطقس\"")
+    parser.add_argument("--consents", action="store_true", dest="consents_cmd",
+                        help="v2 — قرارات الموافقة الصريحة المسجلة (التصاريح الدائمة)")
     args = parser.parse_args()
 
     learning.init()
@@ -1350,6 +1507,93 @@ def main():
         print("(لو لم يكن شيء جارياً فستُمسح الإشارة تلقائياً عند المهمة القادمة)")
         return
 
+    # v2 القسم 13.3 — المهارات المعزولة
+    if args.quarantined_cmd:
+        quar = learning.quarantined_skills()
+        if not quar:
+            print("لا مهارات معزولة — كل شيء يعمل.")
+        else:
+            print("المهارات المعزولة (لا تُستدعى تلقائياً):")
+            for s in quar:
+                print("  #{} {} — نجاح {} / فشل {} (معدل {:.0%})".format(
+                    s["skill_id"], s["name"], s["success_count"], s["fail_count"],
+                    s["success_rate"] or 0.0))
+            print("لإعادة تفعيل مهارة: python eiko.py --unquarantine <skill_id>")
+        return
+
+    if args.unquarantine_id is not None:
+        learning.unquarantine(args.unquarantine_id)
+        print("أُعيد تفعيل المهارة #{} — عداداتها صُفّرت والتبلور يُفحص مجدداً عند النجاح.".format(
+            args.unquarantine_id))
+        return
+
+    # v2 القسم 10 — أدوات الجهاز
+    if args.tools_cmd:
+        try:
+            import tools.registry as _reg
+            available = _reg.get_tools()
+            if not available:
+                print("لا أدوات مسجلة.")
+            else:
+                print("أدوات الجهاز المتاحة (طبقة الأدوات):")
+                for t in available:
+                    print("  {:<18} {}".format(t.name, t.description))
+        except ImportError:
+            print("طبقة الأدوات غير مثبتة بعد (termux/tools/).")
+        return
+
+    # v2 القسم 11 — أنماط الاستباقية
+    if args.patterns_args is not None:
+        try:
+            import proactive
+        except ImportError:
+            print("وحدة الاستباقية غير مثبتة بعد (termux/proactive.py).")
+            return
+        parts = list(args.patterns_args or [])
+        if not parts:
+            proactive.print_patterns()
+            return
+        sub = parts[0]
+        if sub in ("enable", "disable", "auto") and len(parts) >= 2:
+            pid = int(parts[1])
+            if sub == "enable":
+                proactive.set_enabled(pid, True)
+                print("فُعّل النمط #{}.".format(pid))
+            elif sub == "disable":
+                proactive.set_enabled(pid, False)
+                print("عُطّل النمط #{}.".format(pid))
+            else:
+                proactive.set_auto(pid, True)
+                print("النمط #{} صار تنفيذاً تلقائياً (بعد قبولك 3 مرات).".format(pid))
+        elif sub == "add" and len(parts) >= 3:
+            # add "17:00" "اقترح الاتصال بأحمد"
+            proactive.add_pattern("time_based", {"time": parts[1]}, {"suggest": parts[2]})
+            print("أُضيف نمط زمني {} → {}".format(parts[1], parts[2]))
+        elif sub == "schedule" and len(parts) >= 3:
+            # schedule "07:30" "افتح الطقس"
+            proactive.add_scheduled_action(parts[1], {"command": parts[2]})
+            print("جُدول إجراء {} → {}".format(parts[1], parts[2]))
+        else:
+            print("استعمال: --patterns [enable|disable|auto <id> | add HH:MM نص | "
+                  "schedule HH:MM أمر]")
+        return
+
+    # v2 القسم 13.1 — قرارات الموافقة الصريحة
+    if args.consents_cmd:
+        try:
+            import consent
+            rows = consent.consents_list()
+            st = consent.stats()
+            print("الموافقات: {} قراراً ({} مقبولاً، {} تصريحاً دائماً)".format(
+                st["total"], st["granted"], st["permanent"]))
+            for r in rows[:20]:
+                state = "دائم" if r["granted"] and not r["expires_at"] else (
+                    "مقبول" if r["granted"] else "مرفوض")
+                print("  [{}] {} — {}".format(state, r["scope"], r["tool_name"]))
+        except ImportError:
+            print("وحدة الموافقة غير مثبتة بعد (termux/consent.py).")
+        return
+
     # الميزة 1 — الإقران من .env: الأمر الكامل المنسوخ من التطبيق ينتهي بهذه
     # الخطوة، فتُقرأ EIKO_TOKEN وتُخزن ثم يُتحقق من التطبيق فورياً.
     if args.connect:
@@ -1380,6 +1624,15 @@ def main():
         for code, name, ok, why in _layer_status():
             print("  ({}) {:<28} [{}] {}".format(
                 code, name, "جاهزة" if ok else "غير متاحة", why))
+        # v2 12.1 — مستويات التوجيه (router)
+        try:
+            import router
+            print("توجيه النماذج (router):")
+            for lvl, name, ok, why in router.levels_status():
+                print("  (م{}) {:<28} [{}] {}".format(
+                    lvl, name, "جاهز" if ok else "معطّل", why))
+        except Exception:
+            pass
         return
 
     if args.report is not None:
