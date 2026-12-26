@@ -40,7 +40,7 @@ class PermissionsActivity : AppCompatActivity() {
     )
 
     private lateinit var rows: List<PermRow>
-    private lateinit var statusViews: List<TextView>
+    private lateinit var statusViews: ArrayList<TextView>
     private lateinit var overall: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {

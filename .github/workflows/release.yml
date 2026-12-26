@@ -64,7 +64,9 @@ jobs:
       # يفشل فوراً ولا يعاد أبداً — بوابة الاختبارات صادقة).
       - name: اختبارات الوحدة (بوابة الرمز + بصمة SHA-256 + الصوت النقي) — مع إعادة محاولة Maven
         run: |
-          set -e
+          # pipefail إلزامي: بلاها يبتلع tee رمز خروج gradle فتنجح الخطوة
+          # حتى مع فشل الاختبارات (اكتشفناه في تشغيل 47 — بوابة كانت صورية)
+          set -eo pipefail
           cd android-app
           ATTEMPT=1
           LOG=/tmp/gradle_tests.log
@@ -131,6 +133,8 @@ jobs:
           EIKO_KEY_ALIAS: ${{ secrets.EIKO_KEY_ALIAS }}
           EIKO_KEY_PASSWORD: ${{ secrets.EIKO_KEY_PASSWORD }}
         run: |
+          # pipefail إلزامي: بلاها يبتلع tee رمز خروج gradle فينجح البناء صورياً
+          set -eo pipefail
           cd android-app
           ATTEMPT=1
           LOG=/tmp/gradle_build.log

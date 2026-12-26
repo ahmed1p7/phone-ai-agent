@@ -1,6 +1,6 @@
 package com.eiko.app
 
-import android.app.AlarmClock
+import android.provider.AlarmClock
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -207,7 +207,7 @@ object ToolActions {
     fun clipboardGet(ctx: Context): JSONObject {
         return try {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val text = cm.primaryClip?.getItemAt(0)?.coerceText()?.toString() ?: ""
+            val text = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
             if (text.isEmpty()) {
                 err("لم أقرأ الحافظة من الخلفية (قيود أندرويد) — استخدم termux-clipboard-get")
             } else {
