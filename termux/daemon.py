@@ -721,6 +721,13 @@ def run_daemon(on_command, port=8090, tick=30.0, status_extra=None):
     server = make_server(on_command, port=port)
     actual_port = server.server_address[1]
 
+    # v2 — عمال الخلفية (استباقية/جدولة/نسيان/حلم) كلٌّ حسب features.*
+    try:
+        import workers
+        workers.start_all(log=LOG.info)
+    except Exception as e:
+        LOG.info("عمال الخلفية: تعذر البدء: {}".format(e))
+
     write_status(running=True, pid=os.getpid(), port=actual_port,
                  started_at=time.time(), commands_done=0, battery_pct=None,
                  voice_paused=False, api=API_VERSION,

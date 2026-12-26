@@ -1412,8 +1412,10 @@ def main():
                         help="v2 — إعادة تفعيل مهارة معزولة بعد المراجعة: --unquarantine 3")
     parser.add_argument("--tools", action="store_true", dest="tools_cmd",
                         help="v2 — قائمة أدوات الجهاز المتاحة للنموذج المحلي (طبقة الأدوات)")
-    parser.add_argument("--patterns", action="store_true", dest="patterns_cmd",
-                        help="v2 — عرض وإدارة أنماط الاستباقية المجدولة")
+    parser.add_argument("--patterns", nargs="*", dest="patterns_args",
+                        metavar="أمر",
+                        help="v2 — الأنماط: بلا وسائط=قائمة، أو: enable|disable|auto <id> "
+                             "أو add \"17:00\" \"اقترح الاتصال بأحمد\" أو schedule \"07:30\" \"افتح الطقس\"")
     parser.add_argument("--consents", action="store_true", dest="consents_cmd",
                         help="v2 — قرارات الموافقة الصريحة المسجلة (التصاريح الدائمة)")
     args = parser.parse_args()
@@ -1528,12 +1530,39 @@ def main():
         return
 
     # v2 القسم 11 — أنماط الاستباقية
-    if args.patterns_cmd:
+    if args.patterns_args is not None:
         try:
             import proactive
-            proactive.print_patterns()
         except ImportError:
             print("وحدة الاستباقية غير مثبتة بعد (termux/proactive.py).")
+            return
+        parts = list(args.patterns_args or [])
+        if not parts:
+            proactive.print_patterns()
+            return
+        sub = parts[0]
+        if sub in ("enable", "disable", "auto") and len(parts) >= 2:
+            pid = int(parts[1])
+            if sub == "enable":
+                proactive.set_enabled(pid, True)
+                print("فُعّل النمط #{}.".format(pid))
+            elif sub == "disable":
+                proactive.set_enabled(pid, False)
+                print("عُطّل النمط #{}.".format(pid))
+            else:
+                proactive.set_auto(pid, True)
+                print("النمط #{} صار تنفيذاً تلقائياً (بعد قبولك 3 مرات).".format(pid))
+        elif sub == "add" and len(parts) >= 3:
+            # add "17:00" "اقترح الاتصال بأحمد"
+            proactive.add_pattern("time_based", {"time": parts[1]}, {"suggest": parts[2]})
+            print("أُضيف نمط زمني {} → {}".format(parts[1], parts[2]))
+        elif sub == "schedule" and len(parts) >= 3:
+            # schedule "07:30" "افتح الطقس"
+            proactive.add_scheduled_action(parts[1], {"command": parts[2]})
+            print("جُدول إجراء {} → {}".format(parts[1], parts[2]))
+        else:
+            print("استعمال: --patterns [enable|disable|auto <id> | add HH:MM نص | "
+                  "schedule HH:MM أمر]")
         return
 
     # v2 القسم 13.1 — قرارات الموافقة الصريحة
