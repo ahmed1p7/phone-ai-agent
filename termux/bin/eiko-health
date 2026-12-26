@@ -1,0 +1,41 @@
+#!/data/data/com.termux/files/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+eiko-health — فحص /health خفيف الوزن (يستدعيه المشرف كل ثانية أثناء الإقلاع).
+
+لماذا ليس eiko.py --health-wait في حلقة المشرف؟ استيراد eiko.py الكامل
+كل ثانية على الهاتف = ثقل بلا داعٍ. هذا الملف يستورد urllib فقط ويقرأ
+المنفذ من config.json مباشرة: أسرع بعشرات المرات، ونفس الحكم (ok=true).
+
+خرج الأمر: 0 = الوكيل سليم ويخدم، 1 = ما زال يقلع أو متعطل.
+"""
+import json
+import os
+import sys
+import urllib.request
+
+here = os.path.dirname(os.path.abspath(__file__))
+termux_dir = os.path.dirname(here)
+port = 8090
+try:
+    with open(os.path.join(termux_dir, "config.json"), "r", encoding="utf-8") as f:
+        port = int(json.load(f).get("daemon_port", 8090))
+except Exception:
+    pass
+
+timeout = 2.0
+if len(sys.argv) > 1:
+    try:
+        timeout = float(sys.argv[1])
+    except ValueError:
+        pass
+
+try:
+    req = urllib.request.Request(
+        "http://127.0.0.1:%d/health" % port,
+        headers={"User-Agent": "eiko-supervisor"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    sys.exit(0 if data.get("ok") else 1)
+except Exception:
+    sys.exit(1)

@@ -30,7 +30,10 @@
   python eiko.py --asr-status         # (M1) حالة محركات التعرف الصوتي
   python eiko.py --stt-probe          # (M1) اكتشاف دعم -l في termux-speech-to-text
   python eiko.py --asr-test           # (M1) قياس محركات الصوت على أوامرك
-  python eiko.py --daemon-start       # (M2) الوكيل الدائم: قفل إيقاظ + إشعار + إعادة تشغيل
+  eiko start                          # (v3) الأمر الموحد: كل شيء ثم «جاهز» بعد فحص /health
+  eiko stop | eiko restart | eiko status
+  eiko doctor --fix                    # تشخيص + إصلاح تلقائي (تنظيف + منافذ + إعادة تشغيل)
+  python eiko.py --daemon-start       # (M2) القديم: يعمل بنفس منطق eiko start
   python eiko.py --doctor             # تشخيص الجسر: لماذا يقول التطبيق «الوكيل متوقف»؟
   python eiko.py --daemon-status      # (M2) حالة الوكيل الدائم
   python eiko.py --daemon-stop        # (M2) إيقاف الوكيل الدائم
@@ -58,9 +61,11 @@ import helpers
 import learning
 import local_models
 import pattern_detector
+import miclock
 import performance
 import phone
 import planner
+import procman
 import secrets_store
 import security
 import voice
@@ -773,7 +778,7 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             return {"success": True, "summary": summary, "steps": executed, "layer": "ج"}
         print("(ج) لم ينجز النموذج المحلي المهمة.")
     else:
-        print("(ج) طبقة النموذج النصي غير متاحة — {}".format(text_why))
+        local_models._note_once("ج", "(ج) طبقة النموذج النصي غير متاحة — {}".format(text_why))
 
     # ============ (د) رؤية سحابية — فقط إذا لزم (مطفأة افتراضياً) ============
     cloud_on = bool(security.CONFIG.get("cloud_vision", False))
@@ -810,7 +815,14 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
         print("(د) الرؤية السحابية مطفأة افتراضياً — بلا أي اتصال خارجي في مسار التشغيل.")
 
     # ============ (هـ) رؤية محلية — فقط بدون إنترنت ============
-    vision_ok, vision_why = local_models.available("vision")
+    # v3: local_vision_enabled=false (الافتراضي) → صمت تام: لا فحص مسارات
+    # ولا رسالة في كل أمر. الشرح الكامل في docs/ONBOARDING.md.
+    if not local_models.vision_enabled():
+        pass
+    else:
+        vision_ok, vision_why = local_models.available("vision")
+    if not local_models.vision_enabled():
+        vision_ok = False
     if vision_ok:
         print("(هـ) شغّلت نموذج الرؤية المحلي (بلا إنترنت) — لقطة محجوبة الحساس.")
         t_e = time.time()
@@ -835,7 +847,8 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
             return {"success": True, "summary": summary, "steps": executed, "layer": "هـ"}
         print("(هـ) لم ينجز نموذج الرؤية المحلية المهمة.")
     else:
-        print("(هـ) طبقة الرؤية المحلية غير متاحة — {}".format(vision_why))
+        if local_models.vision_enabled():
+            local_models._note_once("هـ", "(هـ) طبقة الرؤية المحلية غير متاحة — {}".format(vision_why))
 
     # ============ لم تنجح أي طبقة → اطلب تعليم المهمة (الخطوة 4) ============
     ms_total = (time.time() - started) * 1000
@@ -1064,7 +1077,15 @@ def listen_mode(use_replay=True, verbose=False, wake=True):
         return None
 
     try:
-        voice.listen_loop(wake=wake, handle_command=_handle)
+        # v3 — مالك الميكروفون الوحيد: جلسة Termux الصوتية توقف استماع
+        # التطبيق مؤقتاً وتعيده عند الخروج تلقائياً (بلا تنازع على الميكروفون)
+        with miclock.termux_voice_session(log=print):
+            if miclock.app_owns_mic():
+                print("تنبيه: تطبيق إيكو لا يزال يملك الميكروفون (الاستماع المستمر)")
+                print("أوقف الوضع من إعدادات التطبيق أو أعد المحاولة — لن نتشارك الميكروفون.")
+                voice.speak("تطبيق إيكو يستمع حالياً. أطفئ الاستماع المستمر منه أولاً.")
+            else:
+                voice.listen_loop(wake=wake, handle_command=_handle)
     except KeyboardInterrupt:
         pass
     voice.speak("تم الإيقاف. إلى اللقاء.")
@@ -1192,6 +1213,9 @@ def daemon_mode():
         voice.notify("{}: {}".format(text, summary))
         return summary
 
+    # v3 — خوادم llama عمليات تابعة للوكيل الدائم: تبدأ معه وتُوقف معه
+    os.environ["EIKO_LLAMA_CHILD"] = "1"
+
     port = int(security.CONFIG.get("daemon_port", 8090))
     daemon.run_daemon(_on_command, port=port)
 
@@ -1219,8 +1243,6 @@ def daemon_start():
         pid = st.get("pid")
         if pid and daemon.pid_alive(pid):
             print("الوكيل الدائم يعمل (PID {}) على 127.0.0.1:{}".format(pid, st.get("port")))
-            print("الإشعار المثبت «إيكو يعمل في الخلفية» في شريط الإشعارات.")
-            print("الإيقاف: python eiko.py --daemon-stop أو زر «إيقاف إيكو» في الإشعار.")
             return
     print("لم تظهر نبضات — راجع السجل: ~/eiko-daemon.log")
 
@@ -1361,7 +1383,7 @@ def apps_status_print():
 
 # ================= تشخيص الجسر (--doctor) =================
 
-def doctor():
+def doctor(fix=False):
     """
     (تشخيص الجسر) — لماذا يظهر تطبيق إيكو «الوكيل متوقف» رغم إشعار Termux؟
 
@@ -1369,6 +1391,10 @@ def doctor():
     أمر) → إصدار الواجهة → رمز الإقران (وجوده فقط — لا يُطبع أبداً) → اتصال
     التطبيق (8080) → آخر أسطر السجل عند العطل، ثم يطبع الحكم النهائي
     المطابق لأحد الأسباب الأربعة المعروفة مع إصلاحه.
+
+    v3 — --fix: بدل النصيحة النظرية، ينفّذ الإصلاح فعلاً (قتل العالقين،
+    اختيار منافذ حرة، إعادة تشغيل الوكيل، انتظار /health) — زر «إصلاح
+    تلقائي» في الإشعار يستدعي هذا المسار.
     """
     print("تشخيص جسر إيكو (التطبيق ↔ الوكيل الدائم)")
     print("=" * 50)
@@ -1419,7 +1445,7 @@ def doctor():
         if api != daemon.API_VERSION:
             print("الحكم: نسخة الوكيل أقدم من واجهة التطبيق (api {} ≠ {}).".format(api, daemon.API_VERSION))
             print("الإصلاح: cd ~/eiko/termux && git pull ثم:")
-            print("  python eiko.py --daemon-stop && python eiko.py --daemon-start")
+            print("  eiko stop && eiko start  (أو مباشرة: eiko doctor --fix)")
         elif not token:
             print("الحكم: الوكيل يعمل بلا رمز إقران — التطبيق سيرفض كل أمر (401).")
             print("الإصلاح: انسخ الرمز من شاشة الإقران في تطبيق إيكو ثم:")
@@ -1440,7 +1466,207 @@ def doctor():
         print("  ١) نسخة قديمة على الهاتف: cd ~/eiko/termux && git pull")
         print("  ٢) اعتمادات ناقصة: pip install -r requirements.txt")
         print("  ٣) انهيار متكرر: راجع ~/eiko-daemon.log أعلاه")
-        print("بعد الإصلاح: python eiko.py --daemon-stop && python eiko.py --daemon-start")
+        print("بعد الإصلاح: eiko stop && eiko start (أو: eiko doctor --fix)")
+
+    # v3 — الإصلاح التلقائي: --fix (أو زر «إصلاح تلقائي» في إشعار الخطأ)
+    if fix:
+        print("-" * 50)
+        if http_down or (isinstance(health, dict)
+                         and health.get("api") != daemon.API_VERSION):
+            print("الإصلاح التلقائي: إعادة تشغيل موحدة (تنظيف + منافذ حرة + فحص صحي)...")
+            cmd_restart()
+        else:
+            print("الإصلاح التلقائي: الجسر سليم من جهة Termux — لا حاجة لإعادة التشغيل.")
+            print("إن كان التطبيق ما زال يقول «متوقفاً»: حدّث التطبيق ثم أعد الإقران.")
+
+
+# ================= الأوامر الموحدة (v3 — تشغيل بأمر واحد) =================
+
+def cmd_start():
+    """eiko start — أمر واحد يفعل كل شيء ثم يقول جاهز فقط بعد /health نجح."""
+    print("eiko start — التشغيل الموحد (بيئة → تنظيف → منافذ → وكيل → فحص صحي)")
+    print("=" * 62)
+
+    # 1) إصلاح البيئة الشائعة ذاتياً
+    actions = procman.env_fix()
+    for a in actions:
+        print("  بيئة: " + a)
+
+    # 2) إيقاف أي نسخ عالقة (eiko.py --daemon / llama-server) بأمان
+    stale_eiko = procman.stop_stale_eiko()
+    stale_llama = procman.stop_stale_llama()
+    if stale_eiko:
+        print("  أوقفت نسخة وكيل عالقة: PID {} (تنظيف تعارض المنافذ)".format(stale_eiko))
+    if stale_llama:
+        print("  أوقفت خادم llama عالقاً: PID {}".format(stale_llama))
+
+    # 3) منفذ حر للوكيل (8090 افتراضياً) — إن احتاله دخيل ننتقل ونحدث config
+    base_port = int(security.CONFIG.get("daemon_port", 8090))
+    if procman.port_busy(base_port) and not daemon.read_status().get("running"):
+        new_port = procman.pick_free_port(base_port)
+        if new_port and new_port != base_port:
+            cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    "config.json")
+            procman.update_config(cfg_path, {"daemon_port": new_port})
+            security.CONFIG["daemon_port"] = new_port
+            print("  منفذ {} محجوز — انتقلنا إلى المنفذ الحر {}".format(base_port, new_port))
+    elif not procman.port_busy(base_port) and daemon.read_status().get("running"):
+        # حالة نصية قديمة: نسمح للـ start الجديد بإعادة ضبطها نظيفاً
+        pass
+
+    # 4) إطلاق المشرف (قفل إيقاظ + إشعار متزامن مع /health + إعادة تشغيل)
+    daemon_start()
+
+    # 5) التحقق الصحي الفعلي قبل إعلان الجاهزية
+    base = daemon.daemon_base()
+    ok, snap = procman.wait_http_ok(base + "/health", timeout_s=20)
+    print("-" * 62)
+    if ok:
+        print("إيكو جاهز ✔  (نقطة النهاية {} — api {})".format(
+            base, snap.get("api")))
+        if snap.get("llama"):
+            ll = snap.get("llama") or {}
+            t = ll.get("text") or {}
+            if t.get("port_busy"):
+                print("النموذج النصي المحلي (ج): يعمل على 127.0.0.1:{}".format(t.get("port")))
+            else:
+                print("النموذج النصي المحلي (ج): غير مشغل (لا llama-server أو نموذج) — الأوامر النصية تعمل بالطبقات 0-ب")
+        mic = snap.get("mic_owner")
+        if mic == "app":
+            print("الميكروفون: تطبيق إيكو (الاستماع المستمر) — كل كلامك يصله مباشرة")
+        elif mic == "termux":
+            print("الميكروفون: جلسة Termux صوتية جارية")
+        if not daemon.app_ping():
+            print("تطبيق إيكو غير متصل بعد — جرّب: eiko doctor (للإقران وربط التطبيق)")
+        print("الإيقاف: eiko stop | الحالة: eiko status | التشخيص: eiko doctor")
+        return True
+    print("لم يصح الجسر بعد — شغّل: eiko doctor --fix")
+    return False
+
+
+def cmd_stop():
+    """eiko stop — إيقاف قسري موثوق: وكيل + مشرف + خوادم llama، مع تحقق نهائي."""
+    print("eiko stop — إيقاف موثوق بتحقق نهائي (لا «ما زال حياً» بعدها)")
+    daemon.touch_stop()
+    stopped = []
+
+    # المشرف (eiko-daemon.sh) من ملف PID الخاص به
+    try:
+        with open(daemon.PID_FILE, "r", encoding="utf-8") as f:
+            spid = f.read().strip()
+        if spid and procman.stop_pid(int(spid), grace=4.0):
+            stopped.append("المشرف (PID {})".format(spid))
+    except Exception:
+        pass
+
+    # الوكيل نفسه (من ملف الحالة) + أي نسخة عالقة بالمسح المباشر
+    st = daemon.read_status()
+    pid = st.get("pid")
+    if pid and procman.stop_pid(pid, grace=4.0):
+        stopped.append("الوكيل (PID {})".format(pid))
+    for p in procman.stop_stale_eiko():
+        stopped.append("نسخة عالقة (PID {})".format(p))
+
+    # خوادم llama (كلها — لا نريد أشباحاً بعد الإيقاف)
+    for p in procman.stop_stale_llama():
+        stopped.append("خادم llama (PID {})".format(p))
+
+    # تنظيف ملفات الحالة والأقفال
+    try:
+        daemon.clear_stop()
+    except Exception:
+        pass
+    for f in (daemon.PID_FILE, daemon.STOP_FILE,
+              os.path.join(os.path.dirname(os.path.abspath(__file__)), ".termux_voice_session")):
+        try:
+            if os.path.exists(f):
+                os.remove(f)
+        except Exception:
+            pass
+    # ملف الحالة: نعلن التوقف فوراً كي لا يقرأه التطبيق «حي»
+    try:
+        daemon.write_status(running=False, stopped_at=time.time())
+    except Exception:
+        pass
+    # إزالة الإشعار المثبت (إن وُجد termux-notification)
+    notify = procman.which("termux-notification")
+    if notify:
+        try:
+            subprocess.run([notify, "--remove", "eiko_daemon"],
+                           capture_output=True, timeout=3)
+        except Exception:
+            pass
+
+    if stopped:
+        print("أوقفت: " + "، ".join(stopped))
+    print("تحقق نهائي: ", end="")
+    base = daemon.daemon_base()
+    time.sleep(1.0)
+    still_busy = procman.port_busy(int(base.rsplit(":", 1)[1]))
+    if still_busy:
+        print("المنفذ ما زال محجوزاً بعملية أخرى (ليست إيكو) — لا يمنع تشغيلاً لاحقاً")
+    else:
+        print("منفذ الوكيل صار حراً — نظيف تماماً")
+    print("للتشغيل مجدداً: eiko start")
+
+
+def cmd_restart():
+    """eiko restart — إيقاف موثوق ثم تشغيل موحد في أمر واحد."""
+    print("eiko restart — إيقاف ثم تشغيل موحد")
+    cmd_stop()
+    time.sleep(1)
+    cmd_start()
+
+
+def cmd_status_full():
+    """eiko status — الحالة الكاملة: وكيل + خوادم llama + الميكروفون + التطبيق."""
+    print("حالة إيكو الكاملة")
+    print("=" * 62)
+    daemon_status_print()
+    print("-" * 62)
+    # خوادم llama (الطبقتان ج/هـ)
+    try:
+        st = local_models.managed_status()
+        for kind, name in (("text", "النصي (ج)"), ("vision", "الرؤية (هـ)")):
+            s = st.get(kind) or {}
+            state = "يعمل" if s.get("port_busy") else (
+                "تابع-متوقف" if s.get("managed") else "غير مشغل")
+            extra = " — معطلة (local_vision_enabled=false)" if kind == "vision" and not local_models.vision_enabled() else ""
+            print("خادم llama {}: {} على 127.0.0.1:{}{}".format(
+                name, state, s.get("port"), extra))
+    except Exception:
+        pass
+    print("-" * 62)
+    # الميكروفون — من يملكه الآن؟
+    try:
+        mic = miclock.mic_status()
+        own = mic.get("mic_owner") or "لا أحد"
+        print("الميكروفون: {}".format(own))
+        if own == "app":
+            print("  (تطبيق إيكو يستمع باستمرار — الوكيل لن ينافسه على الميكروفون)")
+        elif own == "termux":
+            print("  (جلسة Termux الصوتية جارية — استماع التطبيق موقوف مؤقتاً)")
+    except Exception:
+        pass
+    # كلمة التنبيه في التطبيق (مختصر)
+    try:
+        res = phone.wake_status()
+        if res.get("ok") or "running" in res:
+            print("كلمة التنبيه في التطبيق: " + ("تعمل" if res.get("running") else "متوقفة") +
+                  (" (استماع مستمر)" if res.get("continuous") else ""))
+    except Exception:
+        pass
+
+
+def health_wait(timeout_s=30):
+    """--health-wait N — انتظار جاهزية /health (يستعمله مشرف الإشعار)."""
+    base = daemon.daemon_base()
+    ok, snap = procman.wait_http_ok(base + "/health", timeout_s=timeout_s)
+    if ok:
+        print("OK")
+        return 0
+    print("FAIL: {}".format(snap))
+    return 1
 
 
 # ================= المحادثة النصية =================
@@ -1499,6 +1725,18 @@ def main():
                         help="(M2) حالة الوكيل الدائم: نبضات، بطارية، اتصال التطبيق")
     parser.add_argument("--doctor", action="store_true", dest="doctor_cmd",
                         help="تشخيص جسر التطبيق ↔ الوكيل: /health + المنفذ + الرمز + السجل + حكم نهائي")
+    # v3 — الأوامر الموحدة (تشغيل بأمر واحد): البديل المريح bin/eiko start
+    parser.add_argument("--start", action="store_true",
+                        help="الأمر الموحد: إصلاح بيئة + تنظيف العالق + منافذ حرة + وكيل + llama + فحص صحي")
+    parser.add_argument("--stop", action="store_true",
+                        help="إيقاف قسري موثوق للوكيل والمشرف وخوادم llama مع تحقق نهائي")
+    parser.add_argument("--restart", action="store_true",
+                        help="eiko restart: إيقاف ثم تشغيل موحد في أمر واحد")
+    parser.add_argument("--fix", action="store_true", dest="fix",
+                        help="مع --doctor: نفّذ الإصلاح تلقائياً بدل النصيحة فقط")
+    parser.add_argument("--health-wait", type=int, nargs="?", const=30,
+                        metavar="ثانية", dest="health_wait",
+                        help="انتظر جاهزية /health ثم اطبع OK/FAIL (يستعمله المشرف)")
     parser.add_argument("--wake-test", action="store_true", dest="wake_test",
                         help="(M3) فحص خدمة كلمة التنبيه «يا إيكو» في التطبيق")
     parser.add_argument("--wake-calibrate", action="store_true", dest="wake_calibrate",
@@ -1558,18 +1796,45 @@ def main():
         run_asr_test(n=args.asr_test)
         return
 
-    # M2 — إدارة الوكيل الدائم
+    # v3 — الأوامر الموحدة (bin/eiko start/stop/restart/status/doctor):
+    # يقبل الأمر كأول كلمة موضعية أو كراية — كلاهما نفس المسار
+    sub = (args.task or "").strip().lower()
+    if sub in ("start", "stop", "restart", "status", "doctor"):
+        if sub == "start":
+            cmd_start()
+        elif sub == "stop":
+            cmd_stop()
+        elif sub == "restart":
+            cmd_restart()
+        elif sub == "status":
+            cmd_status_full()
+        else:
+            doctor(fix=args.fix)
+        return
+    if args.start:
+        cmd_start()
+        return
+    if args.stop:
+        cmd_stop()
+        return
+    if args.restart:
+        cmd_restart()
+        return
+    if args.health_wait is not None:
+        sys.exit(health_wait(args.health_wait))
+
+    # M2 — إدارة الوكيل الدائم (الرايات القديمة بنفس منطق v3 الموحد)
     if args.daemon_start:
-        daemon_start()
+        cmd_start()
         return
     if args.daemon_stop:
-        daemon_stop()
+        cmd_stop()
         return
     if args.daemon_status:
-        daemon_status_print()
+        cmd_status_full()
         return
     if args.doctor_cmd:
-        doctor()
+        doctor(fix=args.fix)
         return
     if args.daemon:
         daemon_mode()

@@ -216,7 +216,23 @@ class ControlServer(private val service: DeviceControlService) :
                     json(srv.calibrate())
                 }
             }
-            else -> status(400, "action يجب أن تكون enable أو disable أو calibrate")
+            // v3 — مالك الميكروفون الوحيد: جلسة صوتية في Termux توقف استماع
+            // التطبيق مؤقتاً (تحرير الميكروفون بلا تنازع) وتعيده عند انتهائها
+            "pause" -> {
+                MicOwner.onTermuxSessionStart()
+                WakeWordService.requestStop(service)
+                DeviceControlService.log("الميكروفون: جلسة Termux الصوتية — حُرر الميكروفون من التطبيق")
+                json(JSONObject().put("ok", true).put("action", "pause"))
+            }
+            "resume" -> {
+                MicOwner.onTermuxSessionEnd()
+                if (WakeWordService.isEnabled(service)) {
+                    WakeWordService.requestStart(service)
+                }
+                DeviceControlService.log("الميكروفون: انتهت جلسة Termux — استُعيد استماع التطبيق")
+                json(JSONObject().put("ok", true).put("action", "resume"))
+            }
+            else -> status(400, "action يجب أن تكون enable أو disable أو calibrate أو pause أو resume")
         }
     }
 

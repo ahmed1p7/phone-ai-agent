@@ -12,6 +12,13 @@
     <string name="capture_off">| الرؤية: غير مفعّلة (اختياري)</string>
 
     <string name="btn_enable">تفعيل خدمة التحكم</string>
+    <!-- v3 — التشغيل بأمر واحد -->
+    <string name="agent_card_title">الوكيل — تشغيل بأمر واحد</string>
+    <string name="agent_card_hint">زر واحد يشغّل كل شيء في Termux: تنظيف النسخ العالقة + منافذ حرة + خوادم llama + فحص /health قبل إعلان الجاهزية. يتطلب صلاحية RUN_COMMAND من شاشة الأذونات.</string>
+    <string name="btn_agent_start">تشغيل إيكو (أمر واحد)</string>
+    <string name="agent_start_toast">أُرسل أمر التشغيل إلى Termux — النتيجة في إشعار إيكو بعد فحص الجاهزية</string>
+    <string name="perm_termux_command">صلاحية تشغيل Termux — زر «تشغيل إيكو»</string>
+    <string name="perm_termux_command_hint">منحها مرة واحدة عبر adb ثم يعمل زر التشغيل الموحد بلا فتح Termux أبداً</string>
     <string name="btn_capture">تفعيل التقاط الشاشة (الرؤية)</string>
     <string name="btn_check">إعادة فحص الحالة</string>
     <string name="btn_check_update">تحقق من التحديثات</string>

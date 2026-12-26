@@ -39,6 +39,7 @@ import http.server
 import cancel as cancel_mod
 import paths
 import phone
+import procman
 import secrets_store
 import security
 from matcher.normalize import normalize
@@ -689,6 +690,9 @@ def make_server(on_command, port=0):
             "battery_pct": app_state.get("battery_pct"),
             "voice_paused": app_state.get("voice_paused"),
             "session_enabled": bool(session_config().get("enabled", True)),
+            # مالك الميكروفون + حالة خوادم llama — يعرضها التطبيق فوراً
+            "mic_owner": app_state.get("mic_owner"),
+            "llama": app_state.get("llama"),
         }
 
     def _stop():
@@ -704,6 +708,11 @@ def make_server(on_command, port=0):
     srv.app_state = {}
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
+    # إصلاح جذر (كان ضائعاً منذ دمج v2): خيط التقديم — بدونه يربط الوكيل
+    # المنفذ ولا يرد على أي طلب أبداً (كل /health و/wake-command يعلقون بمهلة
+    # فيقول التطبيق «الوكيل متوقف» بينما الإشعار يقول «جاهز» كذباً).
+    ts = threading.Thread(target=srv.serve_forever, daemon=True)
+    ts.start()
     return srv
 
 
@@ -734,6 +743,20 @@ def run_daemon(on_command, port=8090, tick=30.0, status_extra=None):
                  app_connected=False, **(status_extra or {}))
     clear_stop()
 
+    # v3 — الوكيل الدائم يدير خوادم llama كعمليات تابعة: تبدأ معه وتُوقف
+    # معه (بلا أشباح بعد eiko stop). النصي عند الإقلاع إن وُجد نموذجه؛
+    # الرؤية عند أول استخدام (وهي معطلة افتراضياً — صمت تام).
+    try:
+        import local_models
+        ok_text, why_text = local_models.ensure_server("text")
+        if ok_text:
+            LOG.info("خادم النموذج النصي (ج) يعمل كعملية تابعة على 127.0.0.1:%d",
+                     local_models._port_for("text"))
+        else:
+            LOG.info("طبقة النص المحلي غير جاهزة عند الإقلاع: %s", why_text)
+    except Exception as e:
+        LOG.info("تعذر بدء خادم النموذج النصي: %s", e)
+
     battery_cache = None
     battery_at = 0.0
     stopped = False
@@ -762,21 +785,43 @@ def run_daemon(on_command, port=8090, tick=30.0, status_extra=None):
                     pass
             # فحص فعلي كل tick (30 ثانية): هل التطبيق حياً على 8080؟
             app_ok = app_ping()
+            mic_owner = None
+            try:
+                import miclock
+                mic_owner = miclock.owner()
+            except Exception:
+                pass
+            llama_state = None
+            try:
+                import local_models
+                llama_state = local_models.managed_status()
+            except Exception:
+                pass
             server.app_state = {
                 "app_connected": app_ok,
                 "battery_pct": battery_cache,
                 "voice_paused": voice_paused(battery_cache),
+                "mic_owner": mic_owner,
+                "llama": llama_state,
             }
             write_status(running=True, pid=os.getpid(), port=actual_port,
                          battery_pct=battery_cache,
                          voice_paused=voice_paused(battery_cache),
                          app_connected=app_ok,
-                         commands_done=server.health_snapshot().get("commands_done", 0))
+                         commands_done=server.health_snapshot().get("commands_done", 0),
+                         mic_owner=mic_owner, llama=llama_state)
             time.sleep(tick)
     except KeyboardInterrupt:
         pass
     finally:
         server.stop()
+        # v3 — أوقف خوادم llama التابعة مع الوكيل (لا تظل تعمل بعد الإيقاف)
+        try:
+            import local_models
+            for kind in local_models.stop_managed():
+                LOG.info("أُوقف خادم llama (%s) مع الوكيل.", kind)
+        except Exception:
+            pass
         clear_stop()
         write_status(running=False, pid=os.getpid(), stopped_at=time.time())
         LOG.info("أُوقف الوكيل الدائم.")

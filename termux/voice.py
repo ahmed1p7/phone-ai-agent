@@ -24,6 +24,7 @@ import subprocess
 import time
 
 import asr
+import miclock
 from matcher.normalize import normalize
 
 # كلمات التنبيه (تُقارن بعد التطبيع العربي — فتشمل يا إيكو/ايكو/إيكو)
@@ -44,6 +45,12 @@ def listen_once(timeout=90, language=None):
     فتُعرَف «افتح الكاميرا» صحاً حتى لو كانت لوحة مفاتيح الجهاز إنجليزية.
     يرجع نصاً فارغاً عند الفشل أو الإلغاء.
     """
+    # v3 — مالك الميكروفون الوحيد: إذا كان تطبيق إيكو يستمع باستمرار
+    # فالميكروفون بيده وصوتك يصل للوكيل عبره — لا ننافسه بـ termux-speech-to-text
+    if miclock.app_owns_mic():
+        print("تنبيه: تطبيق إيكو يملك الميكروفون الآن (الاستماع المستمر).")
+        print("كلم الوكيل من التطبيق مباشرة — أو أوقف الاستماع المستمر من إعداداته.")
+        return ""
     engine, note = asr.resolve()
     if engine is None:
         print("تنبيه: لا محرك صوت متاح — " + (note or ""))

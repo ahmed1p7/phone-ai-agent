@@ -1,9 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# M2 — زر «إيقاف إيكو» في الإشعار المثبت يستدعي هذا السكربت.
-# بيئة أزرار الإشعار بلا PATH وبدون ~/.profile (توثيق termux-notification) —
-# لذا نثبّت المسارات مطلقة ونحسب مجلدنا من $0.
+# v3 — زر «إيقاف إيكو» في الإشعار يستدعي هذا السكربت.
+# الإيقاف الآن موحّد: bin/eiko stop يوقف المشرف + الوكيل + خوادم llama
+# مع تحقق نهائي وينظف ملفات الحالة والأقفال — لا «ما زال حياً» بعدها.
+# (ملف .eiko_stop احتياط قديم للتوافق مع أي نسخة سابقة على الهاتف.)
 export PATH="/data/data/com.termux/files/usr/bin:$PATH"
 DIR="${0%/*}"
-touch "$DIR/.eiko_stop" 2>/dev/null
-termux-notification --id eiko_daemon --content "جارٍ إيقاف إيكو..." >/dev/null 2>&1
+"$DIR/bin/eiko" stop 2>/dev/null || touch "$DIR/.eiko_stop" 2>/dev/null
+termux-notification --id eiko_daemon --content "أُوقف وكيل إيكو" >/dev/null 2>&1
 exit 0

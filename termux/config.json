@@ -14,6 +14,7 @@
   "llama_server_cmd": "llama-server",
   "llama_port_text": 8081,
   "llama_port_vision": 8082,
+  "local_vision_enabled": false,
 
   "asr": {
     "engine": "termux",

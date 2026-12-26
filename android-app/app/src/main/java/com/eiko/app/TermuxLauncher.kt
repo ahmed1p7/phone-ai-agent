@@ -28,7 +28,13 @@ object TermuxLauncher {
 
     private const val RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
 
-    /** مسارات سكربت المشرف المعروفة — README يوصي بالاستنساخ في ~/eiko */
+    /** v3 — مسارات الأمر الموحّد bin/eiko المعروفة (README: استنساخ في ~/eiko) */
+    private val EIKO_BIN = listOf(
+        "/data/data/com.termux/files/home/eiko/termux/bin/eiko",
+        "/data/data/com.termux/files/home/phone-ai-agent/termux/bin/eiko"
+    )
+
+    /** احتياط لنسخ قديمة على الهاتف قبل تحديث المستودع: سكربت المشرف مباشرة */
     private val DAEMON_SCRIPTS = listOf(
         "/data/data/com.termux/files/home/eiko/termux/eiko-daemon.sh",
         "/data/data/com.termux/files/home/phone-ai-agent/termux/eiko-daemon.sh"
@@ -43,6 +49,23 @@ object TermuxLauncher {
             false
         }
         if (granted) {
+            // v3 — الأمر الموحّد أولاً: eiko start (تنظيف + منافذ حرة + llama
+            // + فحص /health — الإشعار لا يقول «جاهز» إلا بعد فحص فعلي)
+            for (bin in EIKO_BIN) {
+                try {
+                    val intent = Intent("com.termux.RUN_COMMAND").apply {
+                        component = ComponentName("com.termux", "com.termux.app.RunCommandService")
+                        putExtra("com.termux.RUN_COMMAND_PATH", bin)
+                        putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("start"))
+                        putExtra("com.termux.RUN_COMMAND_WORKDIR", bin.substringBeforeLast('/').substringBeforeLast('/'))
+                    }
+                    context.startService(intent)
+                    return "أُرسل الأمر الموحّد (eiko start) إلى Termux عبر RUN_COMMAND"
+                } catch (_: Exception) {
+                    // المسار التالي أو الاحتياط
+                }
+            }
+            // احتياط النسخ القديمة: سكربت المشرف مباشرة
             for (script in DAEMON_SCRIPTS) {
                 try {
                     val intent = Intent("com.termux.RUN_COMMAND").apply {
@@ -62,7 +85,7 @@ object TermuxLauncher {
                 component = ComponentName("com.termux", "com.termux.app.TermuxActivity")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
-            "فُتح Termux — نفّذ فيه: python eiko.py --daemon-start"
+            "فُتح Termux — نفّذ فيه: eiko start"
         } catch (_: Exception) {
             "لم أجد Termux مثبتاً — ثبّته من F-Droid ثم شغّل الوكيل يدوياً"
         }

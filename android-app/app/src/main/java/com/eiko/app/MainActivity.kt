@@ -72,6 +72,14 @@ class MainActivity : AppCompatActivity() {
         logText = findViewById(R.id.logText)
         versionText = findViewById(R.id.versionText)
 
+        // v3 — زر واحد كبير: تشغيل إيكو كاملاً عبر Termux RUN_COMMAND
+        // (تنظيف + منافذ حرة + llama + فحص صحي — لا فتح Termux ولا كتابة أوامر)
+        findViewById<Button>(R.id.btnAgent).setOnClickListener {
+            val outcome = TermuxLauncher.startAgent(this)
+            DeviceControlService.log("زر «تشغيل إيكو»: $outcome")
+            Toast.makeText(this, R.string.agent_start_toast, Toast.LENGTH_LONG).show()
+        }
+
         findViewById<Button>(R.id.btnEnable).setOnClickListener {
             // يفتح قائمة خدمات إمكانية الوصول في الهاتف لتفعيل «إيكو»
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

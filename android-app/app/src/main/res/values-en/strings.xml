@@ -13,6 +13,13 @@
     <string name="capture_off">| Vision: disabled (optional)</string>
 
     <string name="btn_enable">Enable control service</string>
+    <!-- v3 — one-command startup -->
+    <string name="agent_card_title">Agent — one-command startup</string>
+    <string name="agent_card_hint">One button runs everything in Termux: stale cleanup + free ports + llama servers + /health check before announcing ready. Requires the RUN_COMMAND permission (permissions screen).</string>
+    <string name="btn_agent_start">Start Eiko (one command)</string>
+    <string name="agent_start_toast">Start command sent to Termux — result appears in the Eiko notification after the readiness check</string>
+    <string name="perm_termux_command">Termux RUN_COMMAND permission — "Start Eiko" button</string>
+    <string name="perm_termux_command_hint">Grant once via adb, then the one-tap start works without ever opening Termux</string>
     <string name="btn_capture">Enable screen capture (vision)</string>
     <string name="btn_check">Re-check status</string>
     <string name="btn_check_update">Check for updates</string>

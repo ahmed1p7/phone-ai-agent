@@ -63,6 +63,9 @@ DEFAULTS = {
     "llama_server_cmd": "llama-server",
     "llama_port_text": 8081,
     "llama_port_vision": 8082,
+    # v3 — مفتاح طبقة الرؤية المحلية (هـ): مطفأ افتراضياً = صمت تام:
+    # لا رسالة مسار نموذج في كل أمر ولا فحص ملفات. فعّلها من config.json ثم eiko restart
+    "local_vision_enabled": False,
     # M1 — محركات التعرف على الكلام وتوجيه اللغة (تفاصيلها في asr.py)
     "asr": {
         "engine": "termux",            # termux | vosk | whisper | auto

@@ -151,8 +151,10 @@ class WakeWordService : Service() {
                 .put("commands_sent", srv?.commandsSent?.get() ?: 0)
                 .put("battery_pct", battery)
                 .put("battery_low", battery != null && battery < BATTERY_MIN)
+                .put("termux_session", MicOwner.termuxSession)
                 .put("paused_reason",
                     when {
+                        MicOwner.termuxSession -> "termux_session"
                         srv?.isRunning != true -> ""
                         battery != null && battery < BATTERY_MIN -> "battery_low"
                         onCall -> "phone_call"

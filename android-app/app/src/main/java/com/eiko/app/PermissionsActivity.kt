@@ -1,6 +1,9 @@
 package com.eiko.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -84,8 +87,39 @@ class PermissionsActivity : AppCompatActivity() {
             open = { openBattery() }),
         PermRow(R.string.perm_notifications, critical = false,
             isGranted = { granted(Manifest.permission.POST_NOTIFICATIONS) },
-            open = { requestRuntime() })
+            open = { requestRuntime() }),
+        // v3 — صلاحية RUN_COMMAND: يمنحها المستخدم مرة عبر adb فيعمل زر
+        // «تشغيل إيكو» الموحد بلا فتح Termux أبداً (زر النسخ يعطي الأمر جاهزاً).
+        // allow-external-apps يضيفه eiko start تلقائياً في Termux.
+        PermRow(R.string.perm_termux_command, critical = false,
+            isGranted = { runCommandGranted() },
+            open = { copyRunCommandGrant() })
     )
+
+    /** v3 — هل صلاحية RUN_COMMAND ممنوحة؟ (يتطلبها زر «تشغيل إيكو» الموحد) */
+    private fun runCommandGranted(): Boolean = try {
+        checkSelfPermission("com.termux.permission.RUN_COMMAND") ==
+                PackageManager.PERMISSION_GRANTED
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * v3 — زر تفعيل صلاحية RUN_COMMAND: ينسخ أمر adb الجاهز بضغطة واحدة
+     * (المستخدم ينفذه مرة من حاسوبه)، وallow-external-apps في Termux
+     * يضيفه eiko start تلقائياً فلا خطوة يدوية إضافية.
+     */
+    private fun copyRunCommandGrant() {
+        val cmd = "adb shell pm grant com.eiko.app com.termux.permission.RUN_COMMAND"
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val copied = cb?.setPrimaryClip(ClipData.newPlainText("eiko-adb", cmd)) != null
+        val msg = if (copied) {
+            getString(R.string.perm_termux_command_hint)
+        } else {
+            cmd
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
 
     /** بناء الصفوف برمجياً — عنوان + حالة + زر تفعيل لكل بند */
     private fun buildUi() {
