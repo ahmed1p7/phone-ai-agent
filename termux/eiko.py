@@ -517,10 +517,12 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
         print("مرفوض: " + reason)
         return {"success": False, "summary": "مرفوض أمنياً: " + reason}
     if decision == "ask":
-        ok = confirm_fn(reason) if confirm_fn is not None else security.confirm(reason)
-        if not ok:
+        # v2 القسم 13.1 — بوابة الموافقة الصريحة: سؤال واحد لكل نطاق جديد
+        # («تسمح لي أتصل بأحمد؟»)، وبعد 3 موافقات يصبح تصريحاً دائماً.
+        allowed = _consent_gate(task, reason, confirm_fn)
+        if not allowed:
             print("ألغيت المهمة قبل البدء.")
-            return {"success": False, "summary": "ألغاها المستخدم"}
+            return {"success": False, "summary": "ألغاها المستخدم (رفض النطاق)"}
 
     max_steps = int(security.CONFIG.get("max_steps", 12))
     sim_threshold = float(security.CONFIG.get("replay_similarity", 0.85))
@@ -967,6 +969,29 @@ def _skill_fast_path(task, confirm_fn=None, verbose=False):
             "steps": executed, "skill": name}
 
 
+def _consent_gate(task, reason, confirm_fn=None):
+    """
+    v2 13.1 — بوابة موافقة النطاق للأوامر الحساسة (ask):
+    اشتقاق النطاق (call:أحمد) → إن كان نوعاً حساساً: سؤال واحد لكل نطاق يُسجل
+    في consents و3 موافقات تمنح تصريحاً دائماً. النطاق غير القابل للتجريد يبقى
+    على السلوك القديم (سؤال كل مرة) — لا تخطٍّ للفحص الأمني أبداً.
+    """
+    try:
+        import consent
+        scope = consent.scope_for(task)
+        kind = scope.split(":", 1)[0] if ":" in scope else ""
+        if kind and consent.is_sensitive(kind):
+            return consent.check(kind, scope=scope, confirm_fn=confirm_fn,
+                                 prompt_extra=reason)
+    except ImportError:
+        pass
+    except Exception:
+        pass
+    if confirm_fn is not None:
+        return bool(confirm_fn(reason))
+    return bool(security.confirm(reason))
+
+
 def _record_failure(task, reason=""):
     """
     تتبع الإخفاق (الخطوة 3 — failure_learner) + الميزة 7 — سجل انعكاس:
@@ -1389,6 +1414,8 @@ def main():
                         help="v2 — قائمة أدوات الجهاز المتاحة للنموذج المحلي (طبقة الأدوات)")
     parser.add_argument("--patterns", action="store_true", dest="patterns_cmd",
                         help="v2 — عرض وإدارة أنماط الاستباقية المجدولة")
+    parser.add_argument("--consents", action="store_true", dest="consents_cmd",
+                        help="v2 — قرارات الموافقة الصريحة المسجلة (التصاريح الدائمة)")
     args = parser.parse_args()
 
     learning.init()
@@ -1507,6 +1534,22 @@ def main():
             proactive.print_patterns()
         except ImportError:
             print("وحدة الاستباقية غير مثبتة بعد (termux/proactive.py).")
+        return
+
+    # v2 القسم 13.1 — قرارات الموافقة الصريحة
+    if args.consents_cmd:
+        try:
+            import consent
+            rows = consent.consents_list()
+            st = consent.stats()
+            print("الموافقات: {} قراراً ({} مقبولاً، {} تصريحاً دائماً)".format(
+                st["total"], st["granted"], st["permanent"]))
+            for r in rows[:20]:
+                state = "دائم" if r["granted"] and not r["expires_at"] else (
+                    "مقبول" if r["granted"] else "مرفوض")
+                print("  [{}] {} — {}".format(state, r["scope"], r["tool_name"]))
+        except ImportError:
+            print("وحدة الموافقة غير مثبتة بعد (termux/consent.py).")
         return
 
     # الميزة 1 — الإقران من .env: الأمر الكامل المنسوخ من التطبيق ينتهي بهذه
