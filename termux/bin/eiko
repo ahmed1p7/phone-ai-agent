@@ -9,14 +9,28 @@
 #   eiko status     الحالة الكاملة: وكيل + llama + الميكروفون + التطبيق
 #   eiko doctor     تشخيص الجسر (لماذا «الوكيل متوقف»؟)
 #   eiko doctor --fix   تشخيص + إصلاح تلقائي (زر الإشعار يستدعي هذا)
+#   eiko install    تثبيت أمر eiko في PATH (وصلة رمزية في $PREFIX/bin —
+#                   مرة واحدة بعد git pull، بعدها يعمل eiko من أي مكان)
 #   eiko «أمرك»     ينفذ الأمر مباشرة (مثل: eiko افتح واتساب)
 #
 # كل المنطق في eiko.py — هذا غلاف مسار فقط، فيعمل أيضاً بيئة CI والاختبارات.
-# للتثبيت في PATH (اختياري): echo 'export PATH="$HOME/eiko/termux/bin:$PATH"' >> ~/.bashrc
+# يعمل من وصلة رمزية (مثل $PREFIX/bin/eiko ← هنا): نحل الوصلة بـ readlink -f
+# قبل تحديد مسار المستودع، فيصل إلى eiko.py مهما كان مكان الاستدعاء.
 # =============================================================================
-HERE="$(cd "${0%/*}" 2>/dev/null && pwd)" || HERE="${0%/*}"
+SELF="$0"
+if command -v readlink >/dev/null 2>&1; then
+    RESOLVED="$(readlink -f "$SELF" 2>/dev/null)" || RESOLVED=""
+    [ -n "$RESOLVED" ] && SELF="$RESOLVED"
+fi
+HERE="$(cd "$(dirname -- "$SELF")" 2>/dev/null && pwd)" || HERE="$(dirname -- "$SELF")"
 DIR="$(cd "$HERE/.." 2>/dev/null && pwd)"
-[ -n "$DIR" ] || DIR="$(dirname "$HERE")"
+[ -n "$DIR" ] || DIR="$(dirname -- "$HERE")"
+
+# v3.2 — إصلاح ذاتي لصلاحية التنفيذ: وصل الملف من git مرة بلا +x فأخرج
+# للمستخدم «Permission denied» رغم أن الأمر في PATH. إن دخلنا هنا (عبر
+# bash أو وصلة) والصلاحية مفقودة نعيدها فوراً — فيعمل «eiko start»
+# مباشرة في المرة القادمة.
+[ -x "$SELF" ] || chmod +x "$SELF" 2>/dev/null || true
 
 PY="$(command -v python || command -v python3 || echo python)"
 exec "$PY" "$DIR/eiko.py" "$@"

@@ -15,10 +15,11 @@
 الصق الأمر المنسوخ في Termux واضغط Enter:
 
 ```bash
-pkg install -y python && cd ~/phone-ai-agent/termux && echo "EIKO_TOKEN=<الرمز>" > .env && python eiko.py --connect
+pkg install -y python && cd ~/eiko/termux || git clone https://github.com/ahmed1p7/phone-ai-agent.git ~/eiko && cd ~/eiko/termux && echo "EIKO_TOKEN=<الرمز>" > .env && python eiko.py --connect
 ```
 
-النتيجة المتوقعة: `✅ إيكو جاهز`.
+النتيجة المتوقعة: `✅ إيكو جاهز` — ويُثبّت الأمر نفسه وصلة «eiko» في `$PREFIX/bin`
+(فيصير في PATH فوراً بلا تعديل أي ملف shell — الخطوة 4 تعمل مباشرة بعده).
 
 ## الخطوة 3 — الأذونات (شاشة واحدة في التطبيق)
 
@@ -36,6 +37,10 @@ pkg install -y python && cd ~/phone-ai-agent/termux && echo "EIKO_TOKEN=<الر�
 ```bash
 eiko start
 ```
+
+(إن ظهر «No command eiko found» أو «Permission denied» — نسخة قديمة أو صلاحية
+تنفيذ ضائعة — نفّذ مرة واحدة `bash ~/eiko/termux/bin/eiko install`:
+يعيد صلاحية +x ويثبت وصلة `$PREFIX/bin`، ثم استخدم `eiko start` مباشرة.)
 
 أو **من الهاتف مباشرة**: زر **«تشغيل إيكو (أمر واحد)»** في أعلى الشاشة الرئيسية للتطبيق
 (يستدعي نفس الأمر عبر Termux RUN_COMMAND).
@@ -75,7 +80,7 @@ eiko doctor --fix
 أسباب «الوكيل متوقف» الأربعة المعروفة وحلها:
 | السبب | الحل |
 |---|---|
-| نسخة قديمة على الهاتف | `cd ~/eiko/termux && git pull` ثم `eiko restart` |
+| نسخة قديمة على الهاتف | `cd ~/eiko/termux && git pull` ثم `python eiko.py install` ثم `eiko restart` |
 | اعتمادات ناقصة | `pip install -r requirements.txt` |
 | انهيار متكرر | راجع آخر أسطر `~/eiko-daemon.log` (يعرضها doctor نفسه) |
 | منفذ/رمز غير متطابق | `eiko doctor --fix` (منفذ حر تلقائي) + إعادة الإقران إن تغيّر الرمز |
