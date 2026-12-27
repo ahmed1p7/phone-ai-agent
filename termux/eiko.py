@@ -32,6 +32,7 @@
   python eiko.py --asr-test           # (M1) قياس محركات الصوت على أوامرك
   eiko start                          # (v3) الأمر الموحد: كل شيء ثم «جاهز» بعد فحص /health
   eiko stop | eiko restart | eiko status
+  eiko install                        # (v3.1) تثبيت أمر eiko في PATH (وصلة في $PREFIX/bin)
   eiko doctor --fix                    # تشخيص + إصلاح تلقائي (تنظيف + منافذ + إعادة تشغيل)
   python eiko.py --daemon-start       # (M2) القديم: يعمل بنفس منطق eiko start
   python eiko.py --doctor             # تشخيص الجسر: لماذا يقول التطبيق «الوكيل متوقف»؟
@@ -71,6 +72,10 @@ import security
 import voice
 import whatsapp
 import paths
+
+
+# إصدار الوكيل — يطبعه eiko --version ويستعمله doctor للمقارنة السريعة
+EIKO_VERSION = "3.1"
 
 
 # ================= أدوات مساعدة =================
@@ -117,6 +122,10 @@ def connect_from_env(env_path=None):
     res = phone.ping()
     if res.get("ok"):
         print("✅ إيكو جاهز — التطبيق يقبل الرمز والخادم يعمل على 127.0.0.1:8080")
+        # v3.1 — الإقران لحظة التثبيت: نثبّت أمر eiko في PATH فوراً
+        dst = procman.install_command()
+        if dst:
+            print("✓ ثُبّت أمر eiko في PATH ({}) — من الآن: eiko start".format(dst))
         print("جرّب الآن: python eiko.py \"افتح الكاميرا\"")
         return True
     if res.get("auth_required"):
@@ -1409,6 +1418,12 @@ def doctor(fix=False):
         st.get("running"), pid, "حي" if pid_live else "غير موجود"))
     print("المنفذ من config.json: {}".format(base))
 
+    # ١.5) أمر eiko في PATH (بدونه: «No command eiko found» بعد git pull)
+    eiko_cmd = procman.which("eiko")
+    print("أمر eiko في PATH: " + (
+        "مثبت ({})".format(eiko_cmd) if eiko_cmd
+        else "غير مثبت — الإصلاح: python eiko.py install"))
+
     # ٢) بوابة الصحة — نفس نداء التطبيق قبل إرسال أي أمر
     health = daemon.http_get_json(base + "/health", timeout=2.0)
     http_down = not (isinstance(health, dict) and health.get("ok"))
@@ -1471,6 +1486,10 @@ def doctor(fix=False):
     # v3 — الإصلاح التلقائي: --fix (أو زر «إصلاح تلقائي» في إشعار الخطأ)
     if fix:
         print("-" * 50)
+        if not eiko_cmd:
+            installed = procman.install_command()
+            if installed:
+                print("الإصلاح التلقائي: ثُبّت أمر eiko في PATH ({})".format(installed))
         if http_down or (isinstance(health, dict)
                          and health.get("api") != daemon.API_VERSION):
             print("الإصلاح التلقائي: إعادة تشغيل موحدة (تنظيف + منافذ حرة + فحص صحي)...")
@@ -1482,6 +1501,21 @@ def doctor(fix=False):
 
 # ================= الأوامر الموحدة (v3 — تشغيل بأمر واحد) =================
 
+def cmd_install():
+    """eiko install — تثبيت أمر eiko في PATH (وصلة رمزية في $PREFIX/bin)."""
+    print("eiko install — تثبيت أمر eiko في PATH")
+    print("=" * 62)
+    dst = procman.install_command()
+    if dst:
+        print("✔ أمر eiko متاح الآن: " + dst)
+        print("  جرّب مباشرة في نفس الجلسة: eiko start")
+        return True
+    print("✗ تعذر إنشاء الوصلة — البديل اليدوي (أضفه إلى ~/.bashrc):")
+    bin_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
+    print('  export PATH="' + bin_dir + ':$PATH"')
+    return False
+
+
 def cmd_start():
     """eiko start — أمر واحد يفعل كل شيء ثم يقول جاهز فقط بعد /health نجح."""
     print("eiko start — التشغيل الموحد (بيئة → تنظيف → منافذ → وكيل → فحص صحي)")
@@ -1491,6 +1525,11 @@ def cmd_start():
     actions = procman.env_fix()
     for a in actions:
         print("  بيئة: " + a)
+
+    # 1.5) تثبيت أمر eiko في PATH إن لم يكن (لا أثر إن كان مثبتاً)
+    dst_cmd = procman.install_command()
+    if dst_cmd:
+        print("  أمر eiko في PATH: " + dst_cmd)
 
     # 2) إيقاف أي نسخ عالقة (eiko.py --daemon / llama-server) بأمان
     stale_eiko = procman.stop_stale_eiko()
@@ -1734,6 +1773,10 @@ def main():
                         help="eiko restart: إيقاف ثم تشغيل موحد في أمر واحد")
     parser.add_argument("--fix", action="store_true", dest="fix",
                         help="مع --doctor: نفّذ الإصلاح تلقائياً بدل النصيحة فقط")
+    parser.add_argument("--install", action="store_true", dest="install_cmd",
+                        help="v3.1 — تثبيت أمر eiko في PATH (وصلة رمزية في $PREFIX/bin)")
+    parser.add_argument("--version", action="store_true", dest="version_cmd",
+                        help="v3.1 — طباعة إصدار الوكيل ثم الخروج (سريع — بلا تهيئة)")
     parser.add_argument("--health-wait", type=int, nargs="?", const=30,
                         metavar="ثانية", dest="health_wait",
                         help="انتظر جاهزية /health ثم اطبع OK/FAIL (يستعمله المشرف)")
@@ -1760,6 +1803,11 @@ def main():
     parser.add_argument("--consents", action="store_true", dest="consents_cmd",
                         help="v2 — قرارات الموافقة الصريحة المسجلة (التصاريح الدائمة)")
     args = parser.parse_args()
+
+    # v3.1 — الإصدار: يُطبع قبل أي تهيئة (خفيف — يستعمله اختبار غلاف bin/eiko)
+    if args.version_cmd:
+        print("eiko {} (api {})".format(EIKO_VERSION, daemon.API_VERSION))
+        return
 
     learning.init()
 
@@ -1799,7 +1847,7 @@ def main():
     # v3 — الأوامر الموحدة (bin/eiko start/stop/restart/status/doctor):
     # يقبل الأمر كأول كلمة موضعية أو كراية — كلاهما نفس المسار
     sub = (args.task or "").strip().lower()
-    if sub in ("start", "stop", "restart", "status", "doctor"):
+    if sub in ("start", "stop", "restart", "status", "doctor", "install"):
         if sub == "start":
             cmd_start()
         elif sub == "stop":
@@ -1808,6 +1856,8 @@ def main():
             cmd_restart()
         elif sub == "status":
             cmd_status_full()
+        elif sub == "install":
+            cmd_install()
         else:
             doctor(fix=args.fix)
         return
@@ -1819,6 +1869,9 @@ def main():
         return
     if args.restart:
         cmd_restart()
+        return
+    if args.install_cmd:
+        cmd_install()
         return
     if args.health_wait is not None:
         sys.exit(health_wait(args.health_wait))

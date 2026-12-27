@@ -274,6 +274,79 @@ def load_config(path):
         return {}
 
 
+# ================= تثبيت أمر eiko في PATH (v3.1) =================
+
+def _termux_prefix():
+    """
+    بادئة Termux ($PREFIX) أو None خارج Termux.
+    TERMUX_PREFIX الصريح أولاً (تضبطه الاختبارات)، ثم كشف TERMUX_VERSION،
+    ثم متغير PREFIX إن دلّ على بادئة Termux فعلية (تنتهي بـ .../usr).
+    """
+    explicit = os.environ.get("TERMUX_PREFIX")
+    if explicit:
+        return explicit
+    if os.environ.get("TERMUX_VERSION"):
+        return "/data/data/com.termux/files/usr"
+    p = os.environ.get("PREFIX", "")
+    if p and os.path.basename(os.path.normpath(p)) == "usr" and os.path.isdir(p):
+        return p
+    return None
+
+
+def command_install_dir():
+    """
+    دليل تثبيت وصلة «eiko»:
+    - Termux: $PREFIX/bin — داخل PATH افتراضياً، فيعمل الأمر فوراً في نفس
+      الجلسة بلا تعديل أي ملف shell (بلا bashrc على الإطلاق).
+    - خارج Termux (اختبارات/تطوير): ~/.local/bin (ننشئه إن غاب).
+    """
+    prefix = _termux_prefix()
+    if prefix:
+        cand = os.path.join(prefix, "bin")
+        try:
+            os.makedirs(cand, exist_ok=True)
+        except Exception:
+            pass
+        if os.path.isdir(cand):
+            return cand
+    local_bin = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    try:
+        os.makedirs(local_bin, exist_ok=True)
+    except Exception:
+        pass
+    return local_bin
+
+
+def install_command():
+    """
+    تثبيت أمر «eiko» في PATH: وصلة رمزية <bin>/eiko ← bin/eiko داخل المستودع
+    (يجب أن يظل bin/eiko قادراً على حلّ الوصلة — انظر readlink -f فيه).
+    - idempotent: وصلة قائمة تُحدَّث لموقع المستودع الحالي (بعد git pull/نقل).
+    - ملف حقيقي مكان الوصلة لا يُمس أبداً: إن كان تنفيذياً نعتبر التثبيت
+      معمولاً من قبل (يدوي)، وإن لم يكن → None (لا نكسر شيئاً وضعه المستخدم).
+    يرجع مسار الوصلة عند النجاح، أو None عند التعذر.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = os.path.join(here, "bin", "eiko")
+    if not os.path.isfile(src):
+        return None
+    dst_dir = command_install_dir()
+    dst = os.path.join(dst_dir, "eiko")
+    try:
+        if os.path.lexists(dst) and not os.path.islink(dst):
+            return dst if os.access(dst, os.X_OK) else None
+        if os.path.islink(dst):
+            os.remove(dst)
+        try:
+            os.chmod(src, 0o755)
+        except Exception:
+            pass
+        os.symlink(os.path.realpath(src), dst)
+        return dst
+    except Exception:
+        return None
+
+
 # ================= إصلاح البيئة (خطوة 1 من eiko start) =================
 
 def which(binary):

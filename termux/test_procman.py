@@ -11,9 +11,11 @@
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -395,6 +397,81 @@ class TestLocalModels(unittest.TestCase):
             self.assertIn("doctor --fix", msg)
         finally:
             srv.shutdown()
+
+
+class InstallCommandTests(unittest.TestCase):
+    """eiko install — وصلة رمزية في $PREFIX/bin تعمل من أي مكان."""
+
+    def setUp(self):
+        self._env = dict(os.environ)
+        self.tmp = tempfile.mkdtemp(prefix="eiko_install_")
+        os.environ["TERMUX_PREFIX"] = os.path.join(self.tmp, "usr")
+        os.environ.pop("TERMUX_VERSION", None)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._env)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_symlink_created_and_idempotent(self):
+        dst = procman.install_command()
+        self.assertTrue(dst)
+        self.assertTrue(os.path.islink(dst), dst)
+        self.assertEqual(os.path.realpath(dst),
+                         os.path.realpath(os.path.join(HERE, "bin", "eiko")))
+        # استدعاء ثانٍ يحدّث الوصلة نفسها (idempotent) لا يكررها أو يفسدها
+        dst2 = procman.install_command()
+        self.assertEqual(dst, dst2)
+        self.assertTrue(os.path.islink(dst2))
+        self.assertEqual(os.path.realpath(dst2),
+                         os.path.realpath(os.path.join(HERE, "bin", "eiko")))
+
+    def test_existing_real_executable_is_left_alone(self):
+        bindir = os.path.join(self.tmp, "usr", "bin")
+        os.makedirs(bindir, exist_ok=True)
+        real = os.path.join(bindir, "eiko")
+        with open(real, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(real, 0o755)
+        dst = procman.install_command()
+        self.assertEqual(dst, real)   # وُجد ملف تنفيذي — نعتبره معمولاً
+        self.assertFalse(os.path.islink(real))
+        with open(real, "r", encoding="utf-8") as f:
+            self.assertIn("exit 0", f.read())   # لم يُمس أبداً
+
+    def test_fallback_local_bin_outside_termux(self):
+        # لا TERMUX_PREFIX/TERMUX_VERSION/PREFIX → السقوط إلى ~/.local/bin
+        os.environ.pop("TERMUX_PREFIX", None)
+        os.environ.pop("TERMUX_VERSION", None)
+        os.environ.pop("PREFIX", None)
+        home = os.path.join(self.tmp, "home")
+        os.environ["HOME"] = home
+        dst = procman.install_command()
+        expected = os.path.join(home, ".local", "bin", "eiko")
+        self.assertEqual(dst, expected)
+        self.assertTrue(os.path.islink(expected))
+        self.assertEqual(os.path.realpath(dst),
+                         os.path.realpath(os.path.join(HERE, "bin", "eiko")))
+
+
+class BinEikoWrapperTests(unittest.TestCase):
+    """غلاف bin/eiko يحلّ الوصلة الرمزية (readlink -f) ويصل إلى eiko.py من أي مكان."""
+
+    def test_version_runs_through_symlink_outside_repo(self):
+        tmp = tempfile.mkdtemp(prefix="eiko_bin_")
+        try:
+            link = os.path.join(tmp, "eiko")   # يحاكي $PREFIX/bin/eiko خارج المستودع
+            os.symlink(os.path.join(HERE, "bin", "eiko"), link)
+            env = dict(os.environ)
+            env["TERMUX_PREFIX"] = os.path.join(tmp, "usr")
+            env.pop("TERMUX_VERSION", None)
+            r = subprocess.run(["sh", link, "--version"], capture_output=True,
+                               text=True, timeout=120, env=env, cwd=tmp)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("eiko", r.stdout.lower())
+            self.assertIn("3.1", r.stdout)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
