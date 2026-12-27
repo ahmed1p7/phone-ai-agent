@@ -15,7 +15,7 @@
 الصق الأمر المنسوخ في Termux واضغط Enter:
 
 ```bash
-pkg install -y python && cd ~/phone-ai-agent/termux && echo "EIKO_TOKEN=<الرمز>" > .env && python eiko.py --connect
+pkg install -y python && cd ~/eiko/termux || git clone https://github.com/ahmed1p7/phone-ai-agent.git ~/eiko && cd ~/eiko/termux && echo "EIKO_TOKEN=<الرمز>" > .env && python eiko.py --connect
 ```
 
 النتيجة المتوقعة: `✅ إيكو جاهز` — ويُثبّت الأمر نفسه وصلة «eiko» في `$PREFIX/bin`
@@ -38,8 +38,9 @@ pkg install -y python && cd ~/phone-ai-agent/termux && echo "EIKO_TOKEN=<الر�
 eiko start
 ```
 
-(إن ظهر «No command eiko found» — نسخة قديمة على الهاتف — نفّذ مرة واحدة
-`python eiko.py install` ثم استخدم `eiko start` مباشرة في نفس الجلسة.)
+(إن ظهر «No command eiko found» أو «Permission denied» — نسخة قديمة أو صلاحية
+تنفيذ ضائعة — نفّذ مرة واحدة `bash ~/eiko/termux/bin/eiko install`:
+يعيد صلاحية +x ويثبت وصلة `$PREFIX/bin`، ثم استخدم `eiko start` مباشرة.)
 
 أو **من الهاتف مباشرة**: زر **«تشغيل إيكو (أمر واحد)»** في أعلى الشاشة الرئيسية للتطبيق
 (يستدعي نفس الأمر عبر Termux RUN_COMMAND).

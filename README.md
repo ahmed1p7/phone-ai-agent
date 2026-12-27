@@ -10,9 +10,10 @@
 
 1. **ثبّت تطبيق إيكو** (APK من [الإصدارات](https://github.com/ahmed1p7/phone-ai-agent-releases/releases)) وافتحه مرة واحدة:
    شاشة الإقران تظهر تلقائياً وفيها **زر واحد ينسخ أمر التثبيت الكامل** (رمز الإقران `EIKO_TOKEN` مدرجاً فيه).
-2. **الصق الأمر في Termux** واضغط Enter (يثبّت بايثون ويكتب الرمز في `.env` ثم يتحقق):
+2. **الصق الأمر في Termux** واضغط Enter (يثبّت بايثون ويكتب الرمز في `.env` ثم يتحقق؛
+   وعلى هاتف جديد بلا مستودع ينسخه الأمر نفسه أولاً):
    ```bash
-   pkg install -y python && cd ~/phone-ai-agent/termux && echo "EIKO_TOKEN=<الرمز>" > .env && python eiko.py --connect
+   pkg install -y python && cd ~/eiko/termux || git clone https://github.com/ahmed1p7/phone-ai-agent.git ~/eiko && cd ~/eiko/termux && echo "EIKO_TOKEN=<الرمز>" > .env && python eiko.py --connect
    ```
    النتيجة: `✅ إيكو جاهز` — لا خطوة يدوية بعدها إطلاقاً.
 3. **فعّل الأذونات من شاشة الأذونات في التطبيق** (إمكانية الوصول + الميكروفون حرجتان) —
@@ -24,9 +25,9 @@
    أمر واحد يفعل كل شيء: إصلاح البيئة (قفل إيقاظ + allow-external-apps) → إيقاف أي نسخة عالقة →
    اختيار منافذ حرة تلقائياً → تشغيل الوكيل وخوادم llama كعمليات تابعة → **فحص /health فعلي قبل
    إعلان «جاهز»**. من الهاتف مباشرة: زر **«تشغيل إيكو»** في أعلى الشاشة الرئيسية للتطبيق يرسل نفس الأمر.
-   جاءك «No command eiko found» بعد تحديث المستودع؟ نفّذ مرة واحدة:
+   جاءك «No command eiko found» أو «Permission denied» بعد تحديث المستودع؟ نفّذ مرة واحدة:
    ```bash
-   python eiko.py install   # وصلة رمزية في $PREFIX/bin — بعدها eiko يعمل من أي مكان
+   python ~/eiko/termux/eiko.py install   # يعيد صلاحية +x لغلاف bin/eiko ويثبت وصلة في $PREFIX/bin
    ```
 5. **قل: «يا إيكو، افتح الكاميرا»** — أو فعّل «الاستماع المستمر بلا كلمة تنبيه» من إعدادات التطبيق
    فيصير كل كلامك أمراً بلا كلمة تنبيه. عند أي خلل: `eiko doctor --fix` (تشخيص + إصلاح تلقائي).

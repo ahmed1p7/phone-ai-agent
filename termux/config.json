@@ -32,7 +32,7 @@
   "pairing": {
     "env_file": ".env",
     "token_key": "EIKO_TOKEN",
-    "repo_dir": "~/phone-ai-agent/termux"
+    "repo_dir": "~/eiko/termux"
   },
 
   "deep_links": {
