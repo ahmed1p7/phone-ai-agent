@@ -23,7 +23,7 @@ if command -v readlink >/dev/null 2>&1; then
     [ -n "$RESOLVED" ] && SELF="$RESOLVED"
 fi
 HERE="$(cd "$(dirname -- "$SELF")" 2>/dev/null && pwd)" || HERE="$(dirname -- "$SELF")"
-DIR="$(cd "$HERE/.." 2>/dev/null && pwd)"
+DIR="$(cd "$HERE/.." 2>/dev/null && pwd)" || DIR="$(dirname -- "$HERE")"
 [ -n "$DIR" ] || DIR="$(dirname -- "$HERE")"
 
 # v3.2 — إصلاح ذاتي لصلاحية التنفيذ: وصل الملف من git مرة بلا +x فأخرج
@@ -31,6 +31,37 @@ DIR="$(cd "$HERE/.." 2>/dev/null && pwd)"
 # bash أو وصلة) والصلاحية مفقودة نعيدها فوراً — فيعمل «eiko start»
 # مباشرة في المرة القادمة.
 [ -x "$SELF" ] || chmod +x "$SELF" 2>/dev/null || true
+
+# v3.2 — eiko install بلا اعتماد على إصدار eiko.py: إن كانت نسخة eiko.py
+# قديمة (v3 بلا أمر install — وصلت للهواتف قبل v3.1) ننفذ التثبيت هنا
+# في sh مباشرة: إعادة +x للغلاف + وصلة رمزية في $PREFIX/bin. أما إن كان
+# eiko.py جديداً (يفهم install) فنمرر إليه — رسائله أغنى وتطبيقه واحد.
+if [ "${1:-}" = "install" ] && [ -f "$DIR/eiko.py" ] \
+        && ! grep -q "cmd_install" "$DIR/eiko.py" 2>/dev/null; then
+    BIN_DIR=""
+    if [ -n "${TERMUX_VERSION:-}" ] && [ -d "/data/data/com.termux/files/usr/bin" ]; then
+        BIN_DIR="/data/data/com.termux/files/usr/bin"
+    elif [ -n "${PREFIX:-}" ] && [ -d "${PREFIX}/bin" ]; then
+        BIN_DIR="${PREFIX}/bin"
+    fi
+    if [ -z "$BIN_DIR" ]; then
+        echo "✗ لم أجد دليل أوامر Termux — أضف bin إلى PATH يدوياً في ~/.bashrc:"
+        echo '   export PATH="'"$HERE"':$PATH"'
+        exit 1
+    fi
+    if [ -e "$BIN_DIR/eiko" ] && [ ! -L "$BIN_DIR/eiko" ]; then
+        echo "✔ أمر eiko مثبت مسبقاً (ملف حقيقي): $BIN_DIR/eiko — لا نكسر شيئاً وضعه المستخدم"
+        exit 0
+    fi
+    if ln -sf "$SELF" "$BIN_DIR/eiko" 2>/dev/null; then
+        echo "✔ أمر eiko متاح الآن: $BIN_DIR/eiko"
+        echo "  جرّب مباشرة في نفس الجلسة: eiko start"
+        exit 0
+    fi
+    echo "✗ تعذر إنشاء الوصلة في $BIN_DIR — أضف إلى ~/.bashrc:"
+    echo '   export PATH="'"$HERE"':$PATH"'
+    exit 1
+fi
 
 PY="$(command -v python || command -v python3 || echo python)"
 exec "$PY" "$DIR/eiko.py" "$@"
