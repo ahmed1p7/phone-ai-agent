@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_bg" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/widget_open" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/app_name"
+            android:textColor="#E6E8EB" android:textSize="15sp" android:textStyle="bold" />
+        <ImageButton android:id="@+id/widget_mic" android:layout_width="40dp" android:layout_height="40dp"
+            android:background="@drawable/widget_button_bg" android:contentDescription="@string/widget_mic_desc"
+            android:src="@android:drawable/ic_btn_speak_now" android:tint="#4F8CFF" />
+        <ImageButton android:id="@+id/widget_hands_free" android:layout_width="40dp" android:layout_height="40dp"
+            android:layout_marginStart="8dp" android:background="@drawable/widget_button_bg"
+            android:contentDescription="@string/widget_hands_free_desc"
+            android:src="@android:drawable/ic_lock_silent_mode_off" android:tint="#E6E8EB" />
+    </LinearLayout>
+    <TextView android:id="@+id/widget_status" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="6dp"
+        android:text="@string/widget_status_ready" android:textColor="#8A9099" android:textSize="12sp" />
+</LinearLayout>

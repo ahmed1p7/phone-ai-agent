@@ -1,54 +1,111 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- الجزء 2 — Material 3: النمط الرئيسي (فاتح) -->
-    <style name="Theme.Eiko" parent="Theme.Material3.Light.NoActionBar">
-        <item name="android:statusBarColor">@color/eiko_surface</item>
+    <!-- Eiko-Dive 2.1 — ثلاثة ثيمات: داكن أولاً، فاتح، أسود AMOLED.
+         الثيم الرئيسي Theme.Eiko يتبع النظام (values-night يُعيد تعريفه داكناً). -->
+    <style name="Theme.Eiko.Light" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/dive_bg_light</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="colorPrimary">@color/teal_primary</item>
-        <item name="colorOnPrimary">@color/eiko_on_primary</item>
-        <item name="colorPrimaryContainer">@color/teal_container</item>
-        <item name="colorOnPrimaryContainer">@color/teal_on_container</item>
-        <item name="colorSecondary">@color/teal_secondary</item>
-        <item name="colorSurface">@color/eiko_surface</item>
-        <item name="colorOnSurface">@color/eiko_on_surface</item>
-        <item name="colorSurfaceVariant">@color/eiko_surface_variant</item>
-        <item name="colorOnSurfaceVariant">@color/eiko_on_surface_variant</item>
-        <item name="colorError">@color/eiko_error</item>
-        <item name="android:colorBackground">@color/eiko_background</item>
+        <item name="colorPrimary">@color/dive_accent_light</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">@color/dive_surface_light</item>
+        <item name="colorOnSurface">@color/dive_text_light</item>
+        <item name="colorSurfaceVariant">@color/dive_surface_variant_light</item>
+        <item name="colorOnSurfaceVariant">@color/dive_text_muted_light</item>
+        <item name="colorError">@color/dive_danger</item>
+        <item name="android:colorBackground">@color/dive_bg_light</item>
     </style>
 
-    <!-- نص الحالة: سليم/تحذير/خطر — ألوان ثابتة للمعنى لا للزينة -->
+    <style name="Theme.Eiko.Dark" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">@color/dive_bg_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorPrimary">@color/dive_accent</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">@color/dive_surface_dark</item>
+        <item name="colorOnSurface">@color/dive_text_dark</item>
+        <item name="colorSurfaceVariant">@color/dive_surface_variant_dark</item>
+        <item name="colorOnSurfaceVariant">@color/dive_text_muted_dark</item>
+        <item name="colorError">@color/dive_danger</item>
+        <item name="android:colorBackground">@color/dive_bg_dark</item>
+    </style>
+
+    <style name="Theme.Eiko.Amoled" parent="Theme.Eiko.Dark">
+        <item name="android:colorBackground">@color/dive_bg_amoled</item>
+        <item name="android:statusBarColor">@color/dive_bg_amoled</item>
+        <item name="colorSurface">@color/dive_surface_amoled</item>
+    </style>
+
+    <style name="Theme.Eiko" parent="Theme.Eiko.Light" />
+
     <style name="TextAppearance.Eiko.StatusOk" parent="TextAppearance.Material3.BodyMedium">
         <item name="android:textColor">@color/status_ok</item>
-        <item name="android:textSize">15sp</item>
+        <item name="android:textSize">14sp</item>
     </style>
-
     <style name="TextAppearance.Eiko.StatusWarn" parent="TextAppearance.Material3.BodyMedium">
         <item name="android:textColor">@color/status_warn</item>
-        <item name="android:textSize">15sp</item>
+        <item name="android:textSize">14sp</item>
     </style>
-
     <style name="TextAppearance.Eiko.StatusBad" parent="TextAppearance.Material3.BodyMedium">
-        <item name="android:textColor">@color/eiko_error</item>
-        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/dive_danger</item>
+        <item name="android:textSize">14sp</item>
     </style>
 
-    <!-- الجزء 2 — أهداف لمس كبيرة: كل زر إيكو بحد أدنى 56dp وحجم نص مقروء -->
     <style name="Widget.Eiko.Button" parent="Widget.Material3.Button">
         <item name="android:minHeight">56dp</item>
-        <item name="android:textSize">15sp</item>
-        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="cornerRadius">8dp</item>
     </style>
-
     <style name="Widget.Eiko.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
         <item name="android:minHeight">56dp</item>
-        <item name="android:textSize">15sp</item>
-        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="cornerRadius">8dp</item>
     </style>
-
     <style name="Widget.Eiko.Button.Tonal" parent="Widget.Material3.Button.TonalButton">
         <item name="android:minHeight">56dp</item>
-        <item name="android:textSize">15sp</item>
-        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="cornerRadius">8dp</item>
+    </style>
+    <style name="Widget.Eiko.Card" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardCornerRadius">12dp</item>
+        <item name="cardElevation">0dp</item>
+    </style>
+
+    <style name="TextAppearance_Eiko_Section" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textColor">?attr/colorPrimary</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:layout_marginTop">16dp</item>
+        <item name="android:layout_marginBottom">4dp</item>
+    </style>
+    <style name="Widget_Eiko_Row">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:minHeight">64dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+    </style>
+    <style name="Widget_Eiko_RowTitle" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="Widget_Eiko_RowDesc" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+    <style name="Widget_Eiko_RowControl">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">end</item>
+    </style>
+    <style name="Widget_Eiko_Divider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:background">?attr/colorSurfaceVariant</item>
     </style>
 </resources>
