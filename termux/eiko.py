@@ -1186,6 +1186,44 @@ def run_asr_test(n=5, engine_names=None):
 
 # ================= الوكيل الدائم (M2) =================
 
+def _dive_enabled():
+    """هل الوكيل الغاطس مفعّل في config؟ (dive.enabled — الافتراضي نعم)"""
+    import json as _json
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(here, "config.json"), "r", encoding="utf-8") as f:
+            d = _json.load(f).get("dive") or {}
+        return bool(d.get("enabled", True))
+    except Exception:
+        return False
+
+
+def _dive_command(text):
+    """تنفيذ أمر وارد عبر القلب الغاطس (see→think→act) بنفس سياسة الصوت/الإشعار"""
+    import dive_agent
+    if cancel_mod.is_cancel_text(text):
+        cancel_mod.touch()
+        print("إشارة إلغاء — سيتوقف عند أقرب خطوة.")
+        voice.speak("سأوقف الأمر الحالي عند أقرب خطوة.")
+        voice.notify("إلغاء: سيتوقف الأمر الحالي عند أقرب خطوة")
+        return "سأوقف الأمر الحالي عند أقرب خطوة"
+    pct = daemon.battery_pct()
+    speak_ok = not daemon.voice_paused(
+        pct, threshold=int(security.CONFIG.get("voice_battery_min", 15)))
+    try:
+        result = dive_agent.run_task(text, speak_summary=speak_ok)
+    except Exception as e:
+        print("خطأ في الوكيل الغاطس: {}".format(e))
+        return "تعذر تنفيذ الأمر: {}".format(e)
+    summary = result.get("summary", "انتهى")
+    if speak_ok:
+        voice.speak(summary)
+    else:
+        print("(الصوت مكتوم مؤقتاً — بطارية منخفضة، والنتيجة في الإشعار)")
+    voice.notify("{}: {}".format(text, summary))
+    return summary
+
+
 def daemon_mode():
     """
     M2 — عملية الوكيل الدائم: يستقبل الأوامر من تطبيق إيكو عبر نقطة النهاية
@@ -1199,6 +1237,10 @@ def daemon_mode():
 
     def _on_command(text):
         print("أمر وارد: " + text)
+        # Eiko-Dive القسم 5 — الأوامر الصوتية الواردة من استماع التطبيق المستمر
+        # تُنفذ عبر القلب الغاطس عند تفعيله في config (dive.enabled)
+        if _dive_enabled():
+            return _dive_command(text)
         # M7A — إلغاء الأمر الجاري: يُرى عند أقرب خطوة تنفيذ
         if cancel_mod.is_cancel_text(text):
             cancel_mod.touch()
@@ -1733,6 +1775,8 @@ def main():
     )
     parser.add_argument("task", nargs="?", help="المهمة نصاً مثل: افتح إنستغرام")
     parser.add_argument("--listen", action="store_true", help="وضع الاستماع الصوتي (يا إيكو + الأمر)")
+    parser.add_argument("--dive", action="store_true", dest="dive_mode",
+                        help="Eiko-Dive: وكيل الشاشة الغاطس (see→think→act محلي بالكامل) — مع نص=مهمة، بلا نص=حلقة صوتية")
     parser.add_argument("--no-wake", action="store_true", help="بلا كلمة تنبيه: كل كلامك أمر (مع --listen)")
     parser.add_argument("--interactive", "-i", action="store_true", help="محادثة نصية سطر بسطر")
     parser.add_argument("--no-replay", action="store_true", help="تجاهل الذاكرة المحفوظة")
@@ -2090,6 +2134,20 @@ def main():
         if answer:
             print(answer)
             voice.speak(answer)
+        return
+
+    # Eiko-Dive القسم 5 — الوكيل الغاطس: نصاً (eiko --dive "افتح الكاميرا")
+    # أو صوتاً (eiko --dive بلا نص) — محلي 100% بلا أي سحابة
+    if args.dive_mode:
+        import dive_agent
+        import voice_loop
+        if args.task:
+            result = dive_agent.run_task(args.task, verbose=args.verbose)
+            print((u"✓ " if result.get("success") else u"✗ ") + (result.get("summary") or u""))
+            dive_agent.write_log(args.task, result)
+            sys.exit(0 if result.get("success") else 1)
+        executed = voice_loop.voice_loop(wake=not args.no_wake)
+        print(u"انتهت جلسة الصوت الغاطس — نُفذ {} أمراً.".format(executed))
         return
 
     if not _wait_phone_ready():

@@ -27,6 +27,8 @@ import local_models
 import screen_reader
 import settle_detector
 import dive_agent
+import voice_loop
+import voice
 
 
 # ================= أدوات المحاكاة =================
@@ -448,6 +450,113 @@ class TestSettleDetector(unittest.TestCase):
         self.assertGreaterEqual(settle_detector._cfg_get("settle_poll_ms", 250), 100)
 
 
+
+class TestVoiceLoop(unittest.TestCase):
+    """Eiko-Dive القسم 5 — حلقة الصوت: تنسيق الميكروفون والبارَج-إن"""
+
+    def setUp(self):
+        self.recorder = []
+        self.mock = _patch_phone(PhoneMock())
+        self._orig_run_command = voice_loop.run_command
+        self._saved_stop = voice_loop.stop_speaking
+        self._saved_loop = voice.listen_loop
+        voice_loop.run_command = lambda text, **k: self.recorder.append(("run", text))
+        voice_loop.stop_speaking = lambda: self.recorder.append(("stop_speaking",))
+
+    def tearDown(self):
+        voice_loop.run_command = self._orig_run_command
+        voice_loop.stop_speaking = self._saved_stop
+        voice.listen_loop = self._saved_loop
+
+    def test_handle_runs_command(self):
+        out = voice_loop._handle("افتح الكاميرا")
+        self.assertEqual(self.recorder, [("run", "افتح الكاميرا")])
+        self.assertIsNone(out)
+
+    def test_handle_barge_word_stops_speaking(self):
+        out = voice_loop._handle("اسكت")
+        self.assertEqual(self.recorder, [("stop_speaking",)])
+        self.assertIsNone(out)
+
+    def test_handle_stop_word_ends_session(self):
+        out = voice_loop._handle("توقف")
+        self.assertFalse(out)
+        self.assertEqual(self.recorder, [])
+
+    def test_run_command_dive_and_speak(self):
+        saved_task = dive_agent.run_task
+        saved_speak = voice_loop.speak
+        saved_notify = voice.notify
+        saved_log = dive_agent.write_log
+        try:
+            dive_agent.run_task = lambda text, **k: {"success": True, "summary": "فتحت الكاميرا"}
+            voice_loop.speak = lambda text, **k: self.recorder.append(("speak", text))
+            voice.notify = lambda text: self.recorder.append(("notify", text))
+            dive_agent.write_log = lambda t, r: None
+            res = self._orig_run_command("افتح الكاميرا")
+            self.assertTrue(res["success"])
+            self.assertIn(("speak", "فتحت الكاميرا"), self.recorder)
+            self.assertTrue(any(k == "notify" for k, _ in self.recorder))
+        finally:
+            dive_agent.run_task = saved_task
+            voice_loop.speak = saved_speak
+            voice.notify = saved_notify
+            dive_agent.write_log = saved_log
+
+    def test_voice_loop_pauses_and_resumes_app_mic(self):
+        """تنسيق الميكروفون: التطبيق يستمع → pause قبل، resume بعدها (مشكلة السماع)"""
+        st = phone.wake_status
+        wc = phone.wake_control
+        ll = voice.listen_loop
+        self._saved_st, self._saved_wc = st, wc
+        phone.wake_status = lambda: {"ok": True, "active": True}
+        phone.wake_control = lambda action: self.recorder.append((action,)) or {"ok": True}
+        voice.listen_loop = lambda **k: self.recorder.append(("listen",)) or 2
+        try:
+            executed = voice_loop.voice_loop(wake=True)
+            self.assertEqual(executed, 2)
+            self.assertIn(("pause",), self.recorder)
+            self.assertIn(("listen",), self.recorder)
+            self.assertIn(("resume",), self.recorder)
+            # ترتيب التنسيق: pause قبل listen وresume بعده
+            self.assertLess(self.recorder.index(("pause",)), self.recorder.index(("listen",)))
+            self.assertLess(self.recorder.index(("listen",)), self.recorder.index(("resume",)))
+        finally:
+            phone.wake_status = self._saved_st
+            phone.wake_control = self._saved_wc
+            voice.listen_loop = ll
+
+
+class TestEikoDiveDispatch(unittest.TestCase):
+    """Eiko-Dive القسم 5 — توجيه أوامر التطبيق الواردة إلى القلب الغاطس"""
+
+    def test_dive_enabled_from_config(self):
+        import eiko
+        self.assertTrue(eiko._dive_enabled())
+
+    def test_dive_command_runs_dive_and_speaks(self):
+        import eiko
+        import daemon as daemon_mod
+        import dive_agent
+        rec = []
+        saved = (dive_agent.run_task, daemon_mod.battery_pct,
+                 daemon_mod.voice_paused, voice.speak, voice.notify)
+        try:
+            dive_agent.run_task = lambda text, **k: rec.append(("dive", text)) or {
+                "success": True, "summary": "تم فتح الكاميرا"}
+            daemon_mod.battery_pct = lambda: 100
+            daemon_mod.voice_paused = lambda pct, threshold=15: False
+            voice.speak = lambda text: rec.append(("speak", text))
+            voice.notify = lambda text: rec.append(("notify", text))
+            out = eiko._dive_command("افتح الكاميرا")
+            self.assertEqual(out, "تم فتح الكاميرا")
+            self.assertEqual(rec[0], ("dive", "افتح الكاميرا"))
+            self.assertIn(("speak", "تم فتح الكاميرا"), rec)
+        finally:
+            (dive_agent.run_task, daemon_mod.battery_pct,
+             daemon_mod.voice_paused, voice.speak, voice.notify) = saved
+
+
 def _main():
     loader = unittest.TestLoader()
     suite = unittest.TestSuite([
@@ -457,6 +566,8 @@ def _main():
         loader.loadTestsFromTestCase(TestDiveAgentLoop),
         loader.loadTestsFromTestCase(TestModelLaunchFlags),
         loader.loadTestsFromTestCase(TestSettleDetector),
+        loader.loadTestsFromTestCase(TestVoiceLoop),
+        loader.loadTestsFromTestCase(TestEikoDiveDispatch),
     ])
     runner = unittest.TextTestRunner(verbosity=1)
     ok = runner.run(suite).wasSuccessful()
