@@ -8,7 +8,7 @@
   - أو في «وضع التدريب» من training/ (اختياري).
 لا يوجد أي مفتاح API داخل الكود أو الملفات — يُقرأ من متغير البيئة فقط:
   GEMINI_API_KEY
-ويمكن تغيير النموذج بمتغير البيئة: export EIKO_MODEL="gemini-2.0-flash"
+ويمكن تغيير النموذج بمتغير البيئة: export EIKO_MODEL="/sdcard/Eiko/models/qwen3.5-2b-q4km.gguf"
 
 قبل أي إرسال صورة إلى هنا: تكون قد حُجبت حقول كلمات المرور من جهة التطبيق،
 وُسجّل سبب استخدام الصورة في logs/performance.log.
@@ -20,7 +20,7 @@ import re
 import urllib.request
 import urllib.error
 
-MODEL = os.environ.get("EIKO_MODEL", "gemini-2.5-flash")
+MODEL = os.environ.get("EIKO_MODEL", "/sdcard/Eiko/models/qwen3.5-2b-q4km.gguf")
 API_KEY = os.environ.get("GEMINI_API_KEY", "")
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
