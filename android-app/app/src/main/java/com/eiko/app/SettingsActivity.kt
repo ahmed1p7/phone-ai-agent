@@ -3,6 +3,7 @@ package com.eiko.app
 import androidx.appcompat.app.AppCompatActivity
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Button
 import android.widget.TextView
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
@@ -13,9 +14,9 @@ import kotlin.math.roundToInt
  * - حساسية كلمة التنبيه (حد السكون RMS): نفس القيمة التي تقرأها الخدمة
  *   من WakeWordService.silenceRms — أو المعايرة الذكية من Termux.
  * - الاستماع المستمر (بلا «يا إيكو»): مفتاح واحد — كل جملة تُقطّع بالسكون
- *   وتُسلَّم صوتاً للوكيل (المشكلة 2). عند التبديل تُعاد تشغيل خدمة كلمة
- *   التنبيه فوراً: الحلقة تقرأ الوضع من جديد ويعكس الإشعار نصه.
- * - فاصل فحص التحديثات (ساعات): يخزَّن ويعيد جدولة WorkManager فوراً.
+ *   وتُسلّم للوكيل. عند التبديل تُعاد تشغيل خدمة كلمة التنبيه فوراً.
+ * - (v4) نماذج الصوت المحلية: بطاقة تنزيل بنقرة داخل التطبيق.
+ * - فاصل فحص التحديثات (ساعات): يُخزّن ويعيد جدولة WorkManager فوراً.
  * - إعدادات الوكيل (التأكيدات/المحروسة/الأسماء البديلة) تُوضَّح بأنها
  *   في termux/config.json — لا نكررها هنا حتى لا تنفصل الحقيقة عن الأمان.
  */
@@ -30,6 +31,9 @@ class SettingsActivity : AppCompatActivity() {
         val frequencyValue = findViewById<TextView>(R.id.updateFrequencyValue)
         val frequencySlider = findViewById<Slider>(R.id.sliderUpdateFrequency)
         val continuousSwitch = findViewById<MaterialSwitch>(R.id.switchContinuousListen)
+
+        // (v4) نماذج الصوت المحلية — تنزيل بنقرة داخل التطبيق
+        wireModelButtons()
 
         // القيم الحالية — مقرّبة لخطوة المنزلق (قيمة معايَرة كسرية قد تهوي الخدمة)
         val currentSensitivity = WakeWordService.silenceRms(this).toFloat()
@@ -85,5 +89,66 @@ class SettingsActivity : AppCompatActivity() {
         val clamped = value.coerceIn(from, to)
         val snapped = from + ((clamped - from) / step).roundToInt() * step
         return snapped.coerceIn(from, to)
+    }
+
+    // ================= (v4) نماذج الصوت المحلية — تنزيل داخل التطبيق =================
+
+    /**
+     * زرا التنزيل (كلمة التنبيه ~40MB + العربي ~318MB من alphacephei
+     * — Vosk، رخصة Apache-2.0، بلا حساب ولا مفتاح). الحالة تحت الزر
+     * تتحدث حرا أثناء التنزيل، وبعد النجاح تُعاد خدمة الاستماع تلقائياً
+     * (إن كانت مفعلة) فتلتقط النموذج الجديد فوراً بلا إعادة تشغيل الهاتف.
+     */
+    private fun wireModelButtons() {
+        val activity: SettingsActivity = this
+        val wakeBtn = findViewById<Button>(R.id.btnDownloadWakeModel)
+        val arBtn = findViewById<Button>(R.id.btnDownloadArModel)
+        val wakeState = findViewById<TextView>(R.id.wakeModelState)
+        val arState = findViewById<TextView>(R.id.arModelState)
+
+        fun refresh() {
+            val wakeOk = VoskModels.present(activity, VoskModels.Kind.WAKE)
+            val arOk = VoskModels.present(activity, VoskModels.Kind.ARABIC)
+            wakeState.text = activity.getString(
+                if (wakeOk) R.string.settings_model_present else R.string.settings_model_absent)
+            arState.text = activity.getString(
+                if (arOk) R.string.settings_model_present else R.string.settings_model_absent)
+            wakeBtn.isEnabled = !wakeOk
+            arBtn.isEnabled = !arOk
+        }
+        refresh()
+
+        fun startDownload(kind: VoskModels.Kind, btn: Button, state: TextView) {
+            btn.isEnabled = false
+            state.text = activity.getString(R.string.settings_model_downloading)
+            Thread {
+                val res = VoskModels.download(activity, kind) { pct, note ->
+                    activity.runOnUiThread {
+                        state.text = if (pct < 0) note
+                            else activity.getString(R.string.settings_model_downloading) + " $pct٪"
+                    }
+                }
+                activity.runOnUiThread {
+                    res.fold(
+                        onSuccess = { _ ->
+                            state.text = activity.getString(R.string.settings_model_done)
+                            refresh()
+                            // الخدمة تعمل؟ أعدها لتلتقط النموذج فوراً
+                            if (WakeWordService.isEnabled(activity)) {
+                                activity.stopService(Intent(activity, WakeWordService::class.java))
+                                WakeWordService.requestStart(activity)
+                            }
+                        },
+                        onFailure = { e ->
+                            state.text = activity.getString(R.string.settings_model_failed) +
+                                    " — ${e.message}"
+                            refresh()
+                        })
+                }
+            }.also { it.name = "eiko-model-dl"; it.start() }
+        }
+
+        wakeBtn.setOnClickListener { startDownload(VoskModels.Kind.WAKE, wakeBtn, wakeState) }
+        arBtn.setOnClickListener { startDownload(VoskModels.Kind.ARABIC, arBtn, arState) }
     }
 }
