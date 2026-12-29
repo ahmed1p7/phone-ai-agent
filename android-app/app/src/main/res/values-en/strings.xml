@@ -166,4 +166,16 @@
     <string name="history_title">Operation history</string>
     <string name="history_hint">Last 200 operations inside the control service (actions, results, errors) — memory only, never written to a file</string>
     <string name="history_empty">No history yet — run a command from Termux</string>
+    <!-- (v4) Local voice models — in-app download -->
+    <string name="settings_voice_models_title">Local voice models (offline)</string>
+    <string name="settings_voice_models_hint">The Arabic model transcribes your commands fully on-device — your voice never leaves the phone (no server, no key, no account). Download both once on Wi-Fi and Eiko understands you offline.</string>
+    <string name="settings_model_wake_name">Wake word model (~40MB)</string>
+    <string name="settings_model_arabic_name">Arabic model (~318MB)</string>
+    <string name="settings_model_present">Installed \u2713 — ready</string>
+    <string name="settings_model_absent">Not installed</string>
+    <string name="settings_model_download">Download</string>
+    <string name="settings_model_downloading">Downloading…</string>
+    <string name="settings_model_extracting">Extracting…</string>
+    <string name="settings_model_done">Done \u2713 — restart listening from the main screen</string>
+    <string name="settings_model_failed">Download failed — try again on Wi-Fi</string>
 </resources>

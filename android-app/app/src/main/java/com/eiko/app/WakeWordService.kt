@@ -14,6 +14,9 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.NoiseSuppressor
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
@@ -93,6 +96,8 @@ class WakeWordService : Service() {
         const val SILENCE_STOP_MS = 1500
         const val MIN_COMMAND_MS = 400
         const val SAMPLE_RATE = 16000
+        /** (v4) سقف الجملة في الوضع المستمر — خطاب متصل (راديو) يُقطّع عند ١٠ ثوان */
+        const val MAX_CONTINUOUS_MS = 10000L
 
         @Volatile var current: WakeWordService? = null
 
@@ -132,6 +137,10 @@ class WakeWordService : Service() {
             return null
         }
 
+        /** (v4) النموذج العربي المحلي — يفك أوامرك داخل الجهاز بلا أي سيرفر */
+        fun arabicDir(context: Context): File? =
+            VoskModels.dir(context, VoskModels.Kind.ARABIC)
+
         /** حالة فورية لكل المسارات (/ping و /wake و --wake-test) */
         fun statusJson(context: Context): JSONObject {
             val battery = batteryPct(context)
@@ -145,6 +154,8 @@ class WakeWordService : Service() {
                 .put("continuous", continuousMode(context))
                 .put("model_ok", modelDir(context) != null)
                 .put("model_path", modelDir(context)?.absolutePath ?: "")
+                .put("ar_model", arabicDir(context) != null)
+                .put("ar_model_path", arabicDir(context)?.absolutePath ?: "")
                 .put("phrases", JSONArray(phrases(context)))
                 .put("enabled_pref", isEnabled(context))
                 .put("hits", srv?.hits?.get() ?: 0)
@@ -226,6 +237,15 @@ class WakeWordService : Service() {
     @Volatile private var stopFlag = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    // (v4) تهدئة الميكروفون بعد تسليم جملة — لا يسمع صدى نطق الوكيل نتيجته
+    @Volatile private var micCooldownUntilMs = 0L
+
+    // (v4) النموذج العربي المحلي — يُحمّل مرة في الخلفية عند بدء الخدمة
+    // (ثقيل: ~318MB من الذاكرة المؤقتة) ويُشارك بين كل المتعرفات، ويُغلق في onDestroy.
+    @Volatile private var arModel: Model? = null
+    @Volatile private var arModelError: String = ""
+    private var arModelLoader: Thread? = null
+
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -264,6 +284,9 @@ class WakeWordService : Service() {
             stopFlag = false
             wakeThread = Thread { wakeLoop() }.also { it.start() }
         }
+        // (v4) حمّل النموذج العربي في الخلفية فوراً — أول كلمة تنبيه
+        // تجد الأوامر العربية جاهزة (المتعرف الصوتي للنظام مجرد احتياط بعد الآن)
+        ensureArabicModelAsync()
         return START_STICKY
     }
 
@@ -284,6 +307,9 @@ class WakeWordService : Service() {
         stopFlag = true
         current = null
         isRunning = false
+        // (v4) حرر النموذج العربي — ذاكرة كبيرة تُعاد للنظام فوراً
+        try { arModel?.close() } catch (_: Exception) {}
+        arModel = null
         // فك مستمع الرمز (الوحدة 1) — لا تسريبه مع إعادة تشغيل الخدمة
         prefsListener?.let { l ->
             try {
@@ -308,13 +334,25 @@ class WakeWordService : Service() {
             // المفتاح من الإعدادات (والخدمة تعاد هناك أيضاً كتغذية فورية). دورة
             // الاستماع المستمر تخرج وحدها عند إطفاء الوضع فتُكمل بكلمة التنبيه.
             if (continuousMode(this)) {
-                continuousListenLoop()
+                // (v4) مع نموذج عربي محلي: الاستماع المستمر يفك الكلام داخل
+                // الجهاز ويسلّم نصاً (لا صوتاً يفكه الوكيل بلا إنترنت)
+                if (VoskModels.present(this, VoskModels.Kind.ARABIC)) {
+                    continuousVoskLoop()
+                } else {
+                    continuousListenLoop()
+                }
                 if (stopFlag) break
                 continue
             }
             val dir = modelDir(this)
             if (dir == null) {
-                lastError = "نموذج كلمة التنبيه غير موجود (wake-model)"
+                // (v4) لا نموذج إنجليزي لكلمة التنبيه — لكن النموذج العربي
+                // موجود؟ نستمع به حراً ونطابق «يا إيكو» نصياً (ArabicVoice).
+                if (VoskModels.present(this, VoskModels.Kind.ARABIC)) {
+                    arabicWakeLoop()
+                    continue
+                }
+                lastError = "نموذج كلمة التنبيه غير موجود (wake-model) — نزّل نموذجي الصوت من الإعدادات"
                 isRunning = false
                 stopAwareSleep(5000)
                 continue
@@ -520,7 +558,15 @@ class WakeWordService : Service() {
         }
     }
 
-    /** سماع كلمة التنبيه: نغمة، التقاط الأمر، تسليمه للوكيل، استئناف الاستماع */
+    /**
+     * سماع كلمة التنبيه: نغمة، التقاط الأمر، تسليمه للوكيل، استئناف الاستماع.
+     *
+     * (v4) أولوية الالتقاط — المحلي أولاً (أسلوب PhoneDive، بلا سحابة):
+     *  ١) المتعرف العربي المحلي (Vosk ar) على نفس دفق الميكروفون — نص
+     *     عربي داخل الجهاز بلا إنترنت ولا متعرف النظام.
+     *  ٢) إن غاب النموذج العربي: المتعرف الصوتي للنظام (احتياط قد يطلق سحابة).
+     *  ٣) آخر احتياط: تسجيل WAV وسلّمه للوكيل (يفكه بما لديه).
+     */
     private fun onWakeHit(audioRecord: AudioRecord) {
         hits.incrementAndGet()
         DeviceControlService.log("كلمة التنبيه: سُمعت! — جارٍ التقاط الأمر…")
@@ -530,10 +576,15 @@ class WakeWordService : Service() {
 
         try { audioRecord.stop() } catch (_: Exception) {}
 
-        // ١) جرب المتعرف الصوتي للنظام (نص عربي أفضل) — ٦ ثوان
-        var text: String? = trySpeechCommand()
+        // ١) المتعرف العربي المحلي — نفس الميكروفون، بلا أي إنترنت
+        var text: String? = voskCommandCapture(audioRecord)
 
-        // ٢) إن لم يعطِ نصاً: سجّل الصوت بنفسك وسلّم الملف للوكيل (يفكه بـ vosk/whisper)
+        // ٢) احتياط: متعرف النظام (٦ ثوان) — فقط إن لم يكن النموذج العربي جاهزاً
+        if (text.isNullOrBlank()) {
+            text = trySpeechCommand()
+        }
+
+        // ٣) آخر احتياط: سجّل الصوت بنفسك وسلّم الملف للوكيل
         var wav: ByteArray? = null
         if (text.isNullOrBlank()) {
             wav = recordCommand(audioRecord)
@@ -542,8 +593,8 @@ class WakeWordService : Service() {
             }
         }
 
-        // ٣) التسليم للوكيل الدائم في Termux — ببوابات الوحدة 1:
-        //    بوابة صحة + رمز طازج + إعادة إرسال حتى 30 ثانية + إشعار بسبب محدد
+        // التسليم للوكيل الدائم في Termux — ببوابات الوحدة 1:
+        // بوابة صحة + رمز طازج + إعادة إرسال حتى 30 ثانية + إشعار بسبب محدد
         if (!text.isNullOrBlank() || wav != null) {
             if (deliverCommand(text, wav)) {
                 commandsSent.incrementAndGet()
@@ -552,6 +603,346 @@ class WakeWordService : Service() {
             // عند الفشل: الإشعار بسبب محدد صادر من داخل deliverCommand (لا رسالة عامة)
         }
         try { audioRecord.startRecording() } catch (_: Exception) {}
+    }
+
+    // ================= (v4) الالتقاط العربي المحلي =================
+
+    /** حمّل النموذج العربي في خيط خلفي مرة واحدة عند بدء الخدمة */
+    private fun ensureArabicModelAsync() {
+        if (arModel != null || arModelLoader?.isAlive == true) return
+        val dir = VoskModels.dir(this, VoskModels.Kind.ARABIC) ?: run {
+            // غاب النموذج — علّم الخطأ كي لا ينتظر أحدٌ 90 ثانية سدى
+            arModelError = "لا يوجد نموذج عربي — نزّله من الإعدادات (نماذج الصوت المحلية)"
+            return
+        }
+        arModelError = ""
+        arModelLoader = Thread({
+            try {
+                val t0 = SystemClock.elapsedRealtime()
+                val m = Model(dir.absolutePath)
+                arModel = m
+                DeviceControlService.log(
+                    "الصوت العربي المحلي: جاهز (${SystemClock.elapsedRealtime() - t0}ms من ${dir.name})")
+            } catch (e: Exception) {
+                arModelError = "فشل تحميل النموذج العربي: ${e.message}"
+                DeviceControlService.log("الصوت العربي المحلي: $arModelError")
+            }
+        }, "eiko-ar-model").also { it.priority = Thread.MIN_PRIORITY; it.start() }
+    }
+
+    /**
+     * التقاط الأمر بالمتعرف العربي المحلي على نفس الميكروفون المفتوح:
+     * يعيد نص الأمر (مجروداً من كلمة التنبيه) أو null إن لم يُسمع أمر.
+     * نقطة نهاية Vosk نفسها (acceptWaveForm=true) أو 1.5 ثانية سكون أو 8 ثوان.
+     */
+    private fun voskCommandCapture(audioRecord: AudioRecord): String? {
+        val model = arModel ?: run {
+            ensureArabicModelAsync()
+            return null   // النموذج ما زال يُحمّل أو غير موجود — احتياط متعرف النظام
+        }
+        if (audioRecord.state != AudioRecord.STATE_INITIALIZED) return null
+        var rec: Recognizer? = null
+        try {
+            rec = Recognizer(model, SAMPLE_RATE.toFloat())
+            audioRecord.startRecording()
+            val buf = ByteArray(3200)                    // 200ms في كل قراءة
+            val bytesPerMs = (SAMPLE_RATE / 1000 * 2).toLong()
+            var totalMs = 0L
+            var silenceMs = 0L
+            val threshold = silenceRms(this)
+            val startedAt = SystemClock.elapsedRealtime()
+            var got: String? = null
+            while (totalMs < MAX_COMMAND_MS && !stopFlag) {
+                val n = audioRecord.read(buf, 0, buf.size)
+                if (n <= 0) break
+                totalMs += n / bytesPerMs
+                val windowMs = n / bytesPerMs
+                if (WakeAudio.rms16(buf, n) < threshold) silenceMs += windowMs else silenceMs = 0
+                if (rec.acceptWaveForm(buf, n)) {        // نقطة نهاية Vosk — انتهت الجملة
+                    got = jsonTextRaw(rec.result)
+                    break
+                }
+                if (totalMs > MIN_COMMAND_MS && silenceMs >= SILENCE_STOP_MS) {
+                    got = jsonTextRaw(rec.finalResult)    // سكون — اغسل ما سمعته
+                    break
+                }
+                if (SystemClock.elapsedRealtime() - startedAt > MAX_COMMAND_MS + 300) break
+            }
+            try { audioRecord.stop() } catch (_: Exception) {}
+            // جرد كلمة التنبيه إن علقت في نص الأمر («يا إيكو افتح…»)
+            val clean = got?.let { ArabicVoice.extractCommand(it) } ?: ""
+            return if (clean.isNotEmpty()) clean else null
+        } catch (e: Exception) {
+            lastError = "خطأ الالتقاط العربي المحلي: ${e.message}"
+            try { audioRecord.stop() } catch (_: Exception) {}
+            return null
+        } finally {
+            try { rec?.close() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * (v4) حلقة الاستماع الحر بالنموذج العربي — كلمة تنبيه بلا نموذج إنجليزي:
+     * نتعرف الجملة حرة، وكل جزئية تُطابق «إيكو» (ArabicVoice) توقظ.
+     * الميزة: الكلام العربي الحقيقي يُعرف عربياً (لا تهجئة لاتينية)،
+     * والمطابقة نصية مرنة تتسامح مع أخطاء المتعرف.
+     * النموذج مشترك مع كل الخدمة (arModel) — لا نسخة ثانية في الذاكرة.
+     */
+    private fun arabicWakeLoop() {
+        ensureArabicModelAsync()
+        val deadline = SystemClock.elapsedRealtime() + 90000L
+        while (arModel == null && arModelError.isEmpty() && !stopFlag &&
+               SystemClock.elapsedRealtime() < deadline) {
+            stopAwareSleep(500)
+        }
+        val model = arModel
+        if (model == null) {
+            DeviceControlService.log(
+                if (arModelError.isNotEmpty()) "كلمة التنبيه العربية: $arModelError — ننام دقيقة ونعيد"
+                else "كلمة التنبيه العربية: النموذج لم يجهز في الوقت — ننام دقيقة ونعيد")
+            isRunning = false
+            stopAwareSleep(60000)
+            return
+        }
+        var recognizer: Recognizer? = null
+        while (!stopFlag) {
+            if (recognizer == null) {
+                try {
+                    recognizer = Recognizer(model, SAMPLE_RATE.toFloat())
+                    lastError = ""
+                } catch (e: Exception) {
+                    lastError = "فشل إنشاء المتعرف العربي: ${e.message}"
+                    stopAwareSleep(5000)
+                    continue
+                }
+            }
+            val bufSize = maxOf(AudioRecord.getMinBufferSize(
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
+            var audioRecord: AudioRecord? = null
+            var fx: List<AudioEffect> = emptyList()
+            try {
+                audioRecord = AudioRecord(
+                    MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 2)
+                if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                    lastError = "تعذر فتح الميكروفون"
+                    SystemClock.sleep(5000)
+                    continue
+                }
+                isRunning = true
+                fx = attachVoiceFx(audioRecord)
+                audioRecord.startRecording()
+                val buf = ByteArray(3200)
+                var prefChecks = 0
+                var hit = false
+                while (!stopFlag) {
+                    val battery = batteryPct(this)
+                    if (battery != null && battery < BATTERY_MIN) { stopAwareSleep(30000); continue }
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    if (am.mode == AudioManager.MODE_IN_CALL ||
+                        am.mode == AudioManager.MODE_IN_COMMUNICATION) { stopAwareSleep(2000); continue }
+                    prefChecks++
+                    if (prefChecks >= 30) {
+                        prefChecks = 0
+                        if (continuousMode(this)) break
+                    }
+                    val n = audioRecord.read(buf, 0, buf.size)
+                    if (n <= 0) { stopAwareSleep(100); continue }
+                    var text: String? = null
+                    if (recognizer!!.acceptWaveForm(buf, n)) {
+                        text = jsonTextRaw(recognizer!!.result)
+                    } else {
+                        text = jsonTextRaw(recognizer!!.partialResult)
+                    }
+                    if (text != null && ArabicVoice.containsWakeWord(text)) {
+                        hit = true
+                        break
+                    }
+                }
+                if (hit && !stopFlag) {
+                    try { audioRecord.stop() } catch (_: Exception) {}
+                    onWakeHit(audioRecord)
+                    try { audioRecord.startRecording() } catch (_: Exception) {}
+                }
+            } catch (e: Exception) {
+                lastError = "خطأ في حلقة كلمة التنبيه العربية: ${e.message}"
+                stopAwareSleep(3000)
+            } finally {
+                releaseVoiceFx(fx)
+                try { audioRecord?.release() } catch (_: Exception) {}
+                isRunning = false
+            }
+            // متعرف جديد فوق نفس النموذج — حالة الجملة القديمة أُفرغت بالأمر
+            try { recognizer?.close() } catch (_: Exception) {}
+            recognizer = null
+        }
+        try { recognizer?.close() } catch (_: Exception) {}
+    }
+
+    /**
+     * (v4) الاستماع المستمر المحلي: النموذج العربي يفك كل جملة داخل الجهاز
+     * ويسلّمها نصاً للوكيل — بلا WAV ولا متعرف سحابي (المشكلة الجذرية
+     * «سمع الجملة ولم يفكها أحد» تنتهي هنا). قطع الجمل إما بنقطة نهاية
+     * Vosk نفسها أو بحد السكون (نفس أرقام حلقة WAV القديمة — متسقة).
+     */
+    private fun continuousVoskLoop() {
+        lastError = ""
+        // النموذج العربي: حمّله الآن (يُحمّل عادة من onStartCommand في الخلفية)
+        ensureArabicModelAsync()
+        val deadline = SystemClock.elapsedRealtime() + 90000L
+        while (arModel == null && arModelError.isEmpty() && !stopFlag &&
+               SystemClock.elapsedRealtime() < deadline) {
+            stopAwareSleep(500)
+        }
+        val model = arModel
+        if (model == null) {
+            DeviceControlService.log(
+                if (arModelError.isNotEmpty()) "الاستماع المستمر المحلي: $arModelError — نرجع لمسار الصوت"
+                else "الاستماع المستمر المحلي: النموذج لم يجهز في الوقت — نرجع لمسار الصوت")
+            continuousListenLoop()
+            return
+        }
+        val bufSize = maxOf(AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
+        var audioRecord: AudioRecord? = null
+        var recognizer: Recognizer? = null
+        try {
+            audioRecord = AudioRecord(
+                MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 2)
+            if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                lastError = "تعذر فتح الميكروفون"
+                isRunning = false
+                stopAwareSleep(5000)
+                return
+            }
+            recognizer = Recognizer(model, SAMPLE_RATE.toFloat())
+            isRunning = true
+            val fx = attachVoiceFx(audioRecord)
+            audioRecord.startRecording()
+            val buf = ByteArray(3200)                    // 200ms
+            val bytesPerMs = (SAMPLE_RATE / 1000 * 2).toLong()
+            val threshold = silenceRms(this)
+            var silenceMs = 0L
+            var utteranceMs = 0L
+            var spoke = false
+            DeviceControlService.log("الاستماع المستمر المحلي: يعمل — كل جملة تُفك عربياً داخل الجهاز وتُسلّم نصاً")
+            while (!stopFlag) {
+                val battery = batteryPct(this)
+                if (battery != null && battery < BATTERY_MIN) { stopAwareSleep(30000); continue }
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                if (am.mode == AudioManager.MODE_IN_CALL ||
+                    am.mode == AudioManager.MODE_IN_COMMUNICATION) { stopAwareSleep(2000); continue }
+                if (!continuousMode(this)) break
+
+                val n = audioRecord.read(buf, 0, buf.size)
+                if (n <= 0) { stopAwareSleep(100); continue }
+
+                // تهدئة بعد كل جملة مسلّمة — لا يسمع صدى نطق النتيجة من الوكيل
+                if (SystemClock.elapsedRealtime() < micCooldownUntilMs) continue
+                utteranceMs += n / bytesPerMs
+
+                if (WakeAudio.rms16(buf, n) < threshold) {
+                    // سكون — إن كان قبله كلام: اغسل المتعرف وسلّم الجملة
+                    silenceMs += n / bytesPerMs
+                    if (spoke && silenceMs >= SILENCE_STOP_MS) {
+                        val text = jsonTextRaw(recognizer!!.finalResult)
+                        try { recognizer!!.reset() } catch (_: Exception) {}
+                        spoke = false
+                        silenceMs = 0
+                        utteranceMs = 0
+                        if (text != null && text.isNotBlank()) deliverLocal(text)
+                    }
+                    continue
+                }
+                silenceMs = 0
+                // سقف الجملة: خطاب متصل طويل (راديو/تلفاز) — قطّعه عند 10 ثوان
+                if (spoke && utteranceMs > MAX_CONTINUOUS_MS) {
+                    val text = jsonTextRaw(recognizer!!.finalResult)
+                    try { recognizer!!.reset() } catch (_: Exception) {}
+                    spoke = false
+                    silenceMs = 0
+                    utteranceMs = 0
+                    if (text != null && text.isNotBlank()) deliverLocal(text)
+                    continue
+                }
+                if (recognizer!!.acceptWaveForm(buf, n)) {
+                    // نقطة نهاية Vosk — جملة كاملة
+                    val text = jsonTextRaw(recognizer!!.result)
+                    try { recognizer!!.reset() } catch (_: Exception) {}
+                    spoke = false
+                    silenceMs = 0
+                    utteranceMs = 0
+                    if (text != null && text.isNotBlank()) deliverLocal(text)
+                } else {
+                    spoke = true
+                }
+            }
+            releaseVoiceFx(fx)
+        } catch (e: Exception) {
+            lastError = "خطأ في الاستماع المستمر المحلي: ${e.message}"
+            stopAwareSleep(3000)
+        } finally {
+            try { recognizer?.close() } catch (_: Exception) {}
+            try { audioRecord?.release() } catch (_: Exception) {}
+            isRunning = false
+        }
+    }
+
+    /** تسليم جملة محلية فُكّت داخل الجهاز: جرد التنبيه، صوت إن كانت كلمة وحدَها */
+    private fun deliverLocal(text: String) {
+        val clean = ArabicVoice.extractCommand(text)
+        if (clean.isEmpty()) {          // «يا ايكو» وحدها في الوضع المستمر — ليست أمراً
+            DeviceControlService.log("الاستماع المستمر: كلمة تنبيه وحدها — تجاهل")
+            return
+        }
+        try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).let {
+            it.startTone(ToneGenerator.TONE_PROP_BEEP, 120); SystemClock.sleep(150); it.release() }
+        } catch (_: Exception) {}
+        // تهدئة بعدها — لا يسمع صدى نتيجة الوكيل فيُعاملها كأمر جديد
+        micCooldownUntilMs = SystemClock.elapsedRealtime() + 2000L
+        if (deliverCommand(clean, null)) {
+            commandsSent.incrementAndGet()
+            DeviceControlService.log("الاستماع المستمر المحلي: سُلّم «$clean» للوكيل ✓")
+        }
+    }
+
+    /** (v4 — أسلوب PhoneDive) إلغاء صدى الميكروفون + كبت الضجيج على دفق
+     * الميكروفون المفتوح: يمنع نطق إيكو نفسه (نتيجة الوكيل بصوت Termux)
+     * أن يوقظ كلمة التنبيه في الوضع المستمر، ويحسن دقة التعرف في الضجيج.
+     * أفضل جهد: إن لم يدعمها الجهاز نتجاهل بصمت — لا نعطل الاستماع أبداً.
+     * المؤثرات تُعاد من الدالة لتُحرَّر عند إغلاق الميكروفون (بلا تسريبات).
+     */
+    private fun attachVoiceFx(rec: AudioRecord): List<AudioEffect> {
+        val fx = ArrayList<AudioEffect>(2)
+        try {
+            AcousticEchoCanceler.create(rec.audioSessionId)?.let { aec ->
+                aec.setEnabled(true)
+                fx.add(aec)
+            }
+        } catch (_: Exception) {}
+        try {
+            NoiseSuppressor.create(rec.audioSessionId)?.let { ns ->
+                ns.setEnabled(true)
+                fx.add(ns)
+            }
+        } catch (_: Exception) {}
+        return fx
+    }
+
+    private fun releaseVoiceFx(fx: List<AudioEffect>) {
+        for (e in fx) {
+            try { e.setEnabled(false) } catch (_: Exception) {}
+            try { e.release() } catch (_: Exception) {}
+        }
+    }
+
+    /** نص خام من JSON نتيجة Vosk (بلا lowercase — النص العربي يُرسل كما هو) */
+    private fun jsonTextRaw(raw: String): String? = try {
+        val text = JSONObject(raw).optString("text", "").trim()
+        text.ifEmpty { null }
+    } catch (_: Exception) {
+        null
     }
 
     /** المتعرف الصوتي للنظام بدون واجهة (يعمل داخل الخدمة) — قد يرجع نصاً عربياً جيداً */

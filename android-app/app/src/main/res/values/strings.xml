@@ -171,10 +171,23 @@
     <string name="settings_agent_side">إعدادات الوكيل (من Termux):</string>
     <string name="settings_agent_hint">التأكيدات (confirm_words) والتطبيقات المحروسة (protected_apps) وأسماء جهات الاتصال (user_aliases) تُدار في ~/eiko/config.json خارج التطبيق — الأمان يبقى في ملف واحد لا يدخله شيء من الخارج.</string>
     <string name="settings_continuous_title">استماع مستمر بلا كلمة التنبيه</string>
-    <string name="settings_continuous_hint">كل جملة (فوق نصف ثانية) تُقطَّع عند 1.5 ثانية سكون وتُسلَّم صوتاً للوكيل — يفكها بـ vosk/whisper في Termux. بلا نموذج كلمة تنبيه في التطبيق، والميكروفون بيد هذه الخدمة وحدها (لا تعارض مع Termux:API). البطارية أقل من 15% أو مكالمة توقفه مؤقتاً.</string>
+    <string name="settings_continuous_hint">مع النموذج العربي المحلي: كل جملة تُفك داخل الجهاز وتُسلّم نصاً للوكيل (بلا إنترنت إطلاقاً). بدونه: تُسلّم صوتاً للوكيل. الميكروفون بيد هذه الخدمة وحدها (لا تعارض مع Termux:API)، والبطارية أقل من 15% أو مكالمة توقفه مؤقتاً.</string>
 
     <!-- شاشة السجل -->
     <string name="history_title">سجل العمليات</string>
     <string name="history_hint">آخر 200 عملية من داخل خدمة التحكم (إجراءات ونتائج وأخطاء) — في الذاكرة فقط ولا يكتب في ملف أبداً</string>
     <string name="history_empty">لا يوجد سجل بعد — شغّل أمراً من Termux</string>
+
+    <!-- (v4) نماذج الصوت المحلية — تنزيل داخل التطبيق -->
+    <string name="settings_voice_models_title">نماذج الصوت المحلية (بلا إنترنت)</string>
+    <string name="settings_voice_models_hint">النموذج العربي يفك أوامرك داخل الجهاز — صوتك لا يخرج من الهاتف إطلاقاً (بلا سيرفر ولا مفتاح ولا حساب). حمّلهما مرة على واي فاي ثم يعمل إيكو صوتياً بلا إنترنت.</string>
+    <string name="settings_model_wake_name">نموذج كلمة التنبيه (~40MB)</string>
+    <string name="settings_model_arabic_name">النموذج العربي (~318MB)</string>
+    <string name="settings_model_present">موجود ✓ — جاهز</string>
+    <string name="settings_model_absent">غير موجود</string>
+    <string name="settings_model_download">تنزيل</string>
+    <string name="settings_model_downloading">جارٍ التنزيل…</string>
+    <string name="settings_model_extracting">فك الضغط…</string>
+    <string name="settings_model_done">اكتمل ✓ — أعد تشغيل خدمة الاستماع من الشاشة الرئيسية</string>
+    <string name="settings_model_failed">فشل التنزيل — جرّب مجدداً على واي فاي</string>
 </resources>

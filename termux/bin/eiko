@@ -23,7 +23,7 @@ if command -v readlink >/dev/null 2>&1; then
     [ -n "$RESOLVED" ] && SELF="$RESOLVED"
 fi
 HERE="$(cd "$(dirname -- "$SELF")" 2>/dev/null && pwd)" || HERE="$(dirname -- "$SELF")"
-DIR="$(cd "$HERE/.." 2>/dev/null && pwd)"
+DIR="$(cd "$HERE/.." 2>/dev/null && pwd)" || DIR="$(dirname -- "$HERE")"
 [ -n "$DIR" ] || DIR="$(dirname -- "$HERE")"
 
 # v3.2 — إصلاح ذاتي لصلاحية التنفيذ: وصل الملف من git مرة بلا +x فأخرج
