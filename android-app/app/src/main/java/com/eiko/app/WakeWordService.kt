@@ -45,6 +45,8 @@ class WakeWordService : Service() {
         const val NOTIFICATION_ID = 3
         const val ACTION_STOP = "com.eiko.app.action.WAKE_STOP"
         const val ACTION_RETRY_COMMAND = "com.eiko.app.action.WAKE_RETRY_COMMAND"
+        const val ACTION_PTT_START = "com.eiko.app.action.PTT_START"
+        const val ACTION_PTT_STOP = "com.eiko.app.action.PTT_STOP"
         const val TERMUX_COMMAND_URL = BridgeClient.COMMAND_URL
 
         private const val PREFS = "eiko_prefs"
@@ -191,6 +193,9 @@ class WakeWordService : Service() {
 
     private var wakeThread: Thread? = null
     @Volatile private var stopFlag = false
+
+    /** جلسة PTT: التقاط أمر واحد ثم إيقاف الاستماع */
+    @Volatile private var pttOneShot = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var micCooldownUntilMs = 0L
@@ -221,6 +226,16 @@ class WakeWordService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (ACTION_PTT_START == intent?.action) {
+            pttOneShot = true
+            if (!continuousMode(this)) setContinuousMode(this, true)
+            if (wakeThread == null || wakeThread?.isAlive != true) {
+                stopFlag = false
+                wakeThread = Thread { wakeLoop() }.also { it.start() }
+            }
+            return START_STICKY
+        }
+        if (ACTION_PTT_STOP == intent?.action) { pttOneShot = false; return START_STICKY }
         if (ACTION_RETRY_COMMAND == intent?.action) {
             WakeNotifier.cancel(this)
             retryLastCommand()
@@ -233,6 +248,20 @@ class WakeWordService : Service() {
         }
         ensureArabicModelAsync()
         return START_STICKY
+    }
+
+    /** تغذية VAD وbarge-in على مخزن مستقل عن Vosk */
+    private fun feedBargeIn(buf: ByteArray, n: Int) {
+        if (!VoiceEngine.isSpeaking) return
+        val samples = n / 2
+        if (samples <= 0) return
+        val pcm = ShortArray(samples)
+        var i = 0; var j = 0
+        while (i + 1 < n && j < samples) {
+            pcm[j] = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort()
+            i += 2; j++
+        }
+        VoiceEngine.feedAudio(pcm, samples)
     }
 
     private fun stopAwareSleep(ms: Long) {
@@ -359,6 +388,7 @@ class WakeWordService : Service() {
                         stopAwareSleep(100)
                         continue
                     }
+                    feedBargeIn(buf, n)
                     if (recognizer!!.acceptWaveForm(buf, n)) {
                         val text = jsonText(recognizer!!.result)
                         if (text != null && text in phrases(this)) {
@@ -422,6 +452,7 @@ class WakeWordService : Service() {
                     stopAwareSleep(100)
                     continue
                 }
+                feedBargeIn(buf, n)
                 if (WakeAudio.rms16(buf, n) < threshold) continue
 
                 val pcm = ByteArrayOutputStream()
@@ -449,6 +480,10 @@ class WakeWordService : Service() {
                             if (deliverCommand(null, wav)) {
                                 commandsSent.incrementAndGet()
                                 DeviceControlService.log("الاستماع المستمر: سُلّمت جملة للوكيل ✓")
+                            }
+                            if (pttOneShot) {
+                                pttOneShot = false
+                                mainHandler.post { try { stopSelf() } catch (_: Exception) {} }
                             }
                             break
                         }

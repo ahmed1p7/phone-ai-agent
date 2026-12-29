@@ -60,6 +60,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
+        android:extractNativeLibs="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Eiko">
 
@@ -180,6 +181,30 @@
                 <action android:name="android.service.quicksettings.TileService" />
             </intent-filter>
         </service>
+
+        <service android:name=".EikoDaemonService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="local_ai_assistant_kept_alive" />
+        </service>
+
+        <service android:name=".PyWorkerService" android:exported="false"
+            android:process=":pyworker" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="embedded_python_agent" />
+        </service>
+
+        <receiver android:name=".BootReceiver" android:enabled="true" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+        </receiver>
+
+        <activity android:name=".ReadinessActivity" android:exported="false"
+            android:label="@string/readiness_title" />
+
+        <receiver android:name=".EikoWidget" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/eiko_widget_info" />
+        </receiver>
 
         <!-- M7E — قارئ الإشعارات: يعرضها الوكيل عبر GET /notifications.
              تفعيله يدوي مرة واحدة: الإعدادات ← تطبيقات خاصة ← الوصول إلى الإشعارات ← إيكو -->

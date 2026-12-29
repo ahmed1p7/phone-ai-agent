@@ -4,8 +4,47 @@
   "allowed_apps": [],
   "blocked_apps": [],
   "protected_apps": [],
-  "confirm_words": ["حذف", "احذف", "امسح", "إلغاء", "إرسال", "ارسال", "ارسل", "ابعث", "ابعت", "رسالة", "اتصل", "اتصال", "كلم", "مكالمة", "تحويل", "حول", "دفع", "ادفع", "شراء", "شحن", "رصيد", "كلمة المرور", "الرقم السري", "send", "text", "message", "call", "dial", "pay", "buy", "purchase", "transfer", "delete", "remove"],
-  "blocked_words": ["فرمت", "فورمات", "فرمته"],
+  "confirm_words": [
+    "حذف",
+    "احذف",
+    "امسح",
+    "إلغاء",
+    "إرسال",
+    "ارسال",
+    "ارسل",
+    "ابعث",
+    "ابعت",
+    "رسالة",
+    "اتصل",
+    "اتصال",
+    "كلم",
+    "مكالمة",
+    "تحويل",
+    "حول",
+    "دفع",
+    "ادفع",
+    "شراء",
+    "شحن",
+    "رصيد",
+    "كلمة المرور",
+    "الرقم السري",
+    "send",
+    "text",
+    "message",
+    "call",
+    "dial",
+    "pay",
+    "buy",
+    "purchase",
+    "transfer",
+    "delete",
+    "remove"
+  ],
+  "blocked_words": [
+    "فرمت",
+    "فورمات",
+    "فرمته"
+  ],
   "max_steps": 12,
   "replay_similarity": 0.85,
   "local_text_model": "/sdcard/Eiko/models/qwen2.5-1.5b-instruct-q4_k_m.gguf",
@@ -15,7 +54,6 @@
   "llama_port_text": 8081,
   "llama_port_vision": 8082,
   "local_vision_enabled": false,
-
   "dive": {
     "enabled": true,
     "max_steps": 30,
@@ -27,14 +65,14 @@
     "back_model": "",
     "front_model": ""
   },
-
   "inference": {
+    "backend": "gpu",
     "n_gpu_layers": -1,
-    "no_mmap": true,
+    "use_mmap": true,
     "n_parallel": 1,
-    "n_threads": 4
+    "n_threads": 4,
+    "context": 2048
   },
-
   "asr": {
     "engine": "termux",
     "language": "ar",
@@ -44,32 +82,30 @@
     "cooldown_s": 1.2,
     "cooldown_max_s": 6.0
   },
-
   "daemon_port": 8090,
   "voice_battery_min": 15,
-
   "pairing": {
     "env_file": ".env",
     "token_key": "EIKO_TOKEN",
     "repo_dir": "~/eiko/termux"
   },
-
   "deep_links": {
     "enabled": true,
     "whatsapp_base": "https://wa.me",
     "contact_match_min": 0.6
   },
-
-  "compound_separators": ["ثم", "بعدين", "وبعدها", "وبعد"],
-
+  "compound_separators": [
+    "ثم",
+    "بعدين",
+    "وبعدها",
+    "وبعد"
+  ],
   "reflections": {
     "enabled": true,
     "max_suggestions": 3
   },
-
   "keep_alive_service": true,
   "tts_language": "ar",
-
   "features": {
     "skills": true,
     "memory": true,
@@ -81,7 +117,6 @@
     "behavior_guard": true,
     "consent": true
   },
-
   "routing": {
     "cloud_for_complex": false,
     "thresholds": {
@@ -90,38 +125,48 @@
       "context_max_tokens": 1200
     }
   },
-
   "consent": {
     "enabled": true,
-    "require_for": ["call", "sms", "whatsapp", "share_text", "reply_notification",
-                    "write_file", "delete_file", "toggle_wifi", "toggle_bluetooth",
-                    "set_alarm", "set_timer"]
+    "require_for": [
+      "call",
+      "sms",
+      "whatsapp",
+      "share_text",
+      "reply_notification",
+      "write_file",
+      "delete_file",
+      "toggle_wifi",
+      "toggle_bluetooth",
+      "set_alarm",
+      "set_timer"
+    ]
   },
-
   "behavior_guard": {
     "enabled": true,
     "loop_window_s": 60,
     "loop_max_calls": 5,
     "banned_tools": []
   },
-
   "memory": {
     "wm_ttl": 300,
-    "decay_factor": 0.10,
+    "decay_factor": 0.1,
     "decay_period_hours": 6,
     "delete_below": 0.2
   },
-
   "dream": {
     "battery_min": 50,
     "require_screen_off": false
   },
-
   "tools": {
-    "file_allowlist": ["/sdcard/DCIM", "/sdcard/Download", "/sdcard/Documents",
-                       "/sdcard/Music", "/sdcard/Movies", "/sdcard/Pictures"]
+    "file_allowlist": [
+      "/sdcard/DCIM",
+      "/sdcard/Download",
+      "/sdcard/Documents",
+      "/sdcard/Music",
+      "/sdcard/Movies",
+      "/sdcard/Pictures"
+    ]
   },
-
   "apps_aliases": {
     "واتس": "com.whatsapp",
     "واتساب": "com.whatsapp",
@@ -132,14 +177,26 @@
     "الكاميرا": "com.sec.android.app.camera",
     "الساعة": "com.sec.android.app.clockpackage"
   },
-
   "user_aliases": {
     "أمي": "0500000000"
   },
-
   "whatsapp": {
     "default_app": "ask",
     "max_per_minute": 3,
     "max_per_hour": 10
+  },
+  "models": {
+    "front": {
+      "name": "qwen3.5-2b-q4km",
+      "context": 2048,
+      "ram_mb": 1200
+    },
+    "back": {
+      "name": "sico-gui-4b-q4",
+      "context": 2048,
+      "ram_mb": 2600,
+      "lazy_load": true
+    },
+    "shared_ram_budget_mb": 4000
   }
 }

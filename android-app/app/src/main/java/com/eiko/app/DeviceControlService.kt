@@ -18,7 +18,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +52,9 @@ class DeviceControlService : AccessibilityService() {
         const val PORT = 8080
 
         @Volatile var connected = false
+
+        @Volatile var instance: DeviceControlService? = null
+        private set
         @Volatile var serverOn = false
         @Volatile var currentPackage = ""
         @Volatile var currentActivity = ""
@@ -74,13 +79,33 @@ class DeviceControlService : AccessibilityService() {
     private val nodeMap = ConcurrentHashMap<Int, AccessibilityNodeInfo>()
     private var nextNodeId = 1
 
+    // Eiko-Dive 1.2 — خصائص الغوص مركّبة في الخدمة نفسها (بلا تبديل مكوّن):
+    // PTT بزر خفض الصوت + إلغاء الأتمتة عند لمس المستخدم
+    private val dive = EikoAccessibilityService(object : EikoAccessibilityService.Host {
+        override fun pttStart() = DiveRuntime.pttStart(this@DeviceControlService)
+        override fun pttStop() = DiveRuntime.pttStop(this@DeviceControlService)
+        override fun onUserTouch() { DiveRuntime.stopTask() }
+        override val volumePttEnabled: Boolean
+            get() = getSharedPreferences("eiko_prefs", Context.MODE_PRIVATE)
+                .getBoolean("volume_ptt", true)
+        override val taskRunning: Boolean get() = DiveRuntime.activeTaskCount() > 0
+    })
+
     // ================= دورة حياة الخدمة =================
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         connected = true
+        instance = this
         log("تم تفعيل خدمة التحكم (إيكو)")
         startServer()
+        try {
+            serviceInfo = serviceInfo?.apply {
+                flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            }
+        } catch (e: Exception) { log("PTT زر الصوت: ${e.message}") }
+        VoiceEngine.init(this)
+        OverlayManager.showOrb(this)
         // M3 — بعد الإقلاع (النظام يعيد ربط خدمة إمكانية الوصول تلقائياً): نبدأ
         // خدمة كلمة التنبيه إن كانت مفعّلة. نوع microphone لا يُسمح ببدئه من
         // BOOT_COMPLETED مباشرة في أندرويد 14 — هذه هي بوابة البدء البديلة،
@@ -110,6 +135,7 @@ class DeviceControlService : AccessibilityService() {
 
     override fun onDestroy() {
         connected = false
+        if (instance === this) instance = null
         stopServer()
         super.onDestroy()
     }
@@ -118,7 +144,18 @@ class DeviceControlService : AccessibilityService() {
         log("تمت مقاطعة الخدمة")
     }
 
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        val e = event ?: return false
+        return try { dive.onKeyEvent(e) } catch (err: Exception) { false }
+    }
+
+    fun closeForegroundApp(): Boolean =
+        try { performGlobalAction(GLOBAL_ACTION_HOME) } catch (_: Exception) { false }
+
+    private fun markInjected() { try { dive.markInjected() } catch (_: Exception) {} }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        dive.onAccessibilityEvent(event)
         when (event?.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 currentPackage = event.packageName?.toString() ?: currentPackage

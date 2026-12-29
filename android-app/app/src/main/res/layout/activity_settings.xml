@@ -1,265 +1,247 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Eiko-Dive 2.4 — الإعدادات بأقسام وصفوف 64dp -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:fillViewport="true">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_title"
-            android:textSize="24sp"
-            android:textStyle="bold"
-            android:textColor="?attr/colorPrimary"
-            android:gravity="center" />
-
-        <!-- حساسية كلمة التنبيه -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            app:cardCornerRadius="16dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_wake_sensitivity"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/wakeSensitivityValue"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textSize="15sp" />
-
-                <com.google.android.material.slider.Slider
-                    android:id="@+id/sliderWakeSensitivity"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:valueFrom="250"
-                    android:valueTo="3000"
-                    android:stepSize="50" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_wake_sensitivity_hint"
-                    android:textSize="13sp"
-                    android:textColor="?android:attr/textColorSecondary" />
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground" android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingStart="16dp" android:paddingEnd="16dp"
+        android:paddingBottom="24dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="16dp" android:paddingBottom="8dp" android:text="@string/settings_title"
+            android:textColor="?attr/colorOnSurface" android:textSize="22sp" android:textStyle="bold" />
+        <TextView style="@style/TextAppearance_Eiko_Section" android:text="@string/settings_theme" />
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/settings_theme_desc"
+                    android:paddingStart="16dp" android:paddingEnd="16dp" />
+                <RadioGroup android:id="@+id/themeGroup" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:orientation="vertical"
+                    android:paddingStart="16dp" android:paddingEnd="16dp">
+                    <RadioButton android:id="@+id/themeDark" android:layout_width="match_parent"
+                        android:layout_height="40dp" android:text="@string/theme_dark" />
+                    <RadioButton android:id="@+id/themeLight" android:layout_width="match_parent"
+                        android:layout_height="40dp" android:text="@string/theme_light" />
+                    <RadioButton android:id="@+id/themeAmoled" android:layout_width="match_parent"
+                        android:layout_height="40dp" android:text="@string/theme_amoled" />
+                    <RadioButton android:id="@+id/themeSystem" android:layout_width="match_parent"
+                        android:layout_height="40dp" android:text="@string/theme_system" />
+                </RadioGroup>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
-        <!-- (v4) نماذج الصوت المحلية — تنزيل بنقرة واحدة -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            app:cardCornerRadius="16dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_voice_models_title"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/settings_voice_models_hint"
-                    android:textSize="13sp"
-                    android:textColor="?android:attr/textColorSecondary" />
-
-                <!-- نموذج كلمة التنبيه -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/settings_model_wake_name"
-                            android:textSize="14sp" />
-
-                        <TextView
-                            android:id="@+id/wakeModelState"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:textSize="12sp"
-                            android:textColor="?android:attr/textColorSecondary" />
-                    </LinearLayout>
-
-                    <Button
-                        android:id="@+id/btnDownloadWakeModel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/settings_model_download" />
-                </LinearLayout>
-
-                <!-- النموذج العربي -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/settings_model_arabic_name"
-                            android:textSize="14sp" />
-
-                        <TextView
-                            android:id="@+id/arModelState"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:textSize="12sp"
-                            android:textColor="?android:attr/textColorSecondary" />
-                    </LinearLayout>
-
-                    <Button
-                        android:id="@+id/btnDownloadArModel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/settings_model_download" />
+        <TextView style="@style/TextAppearance_Eiko_Section" android:text="@string/settings_voice" />
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_wake_word" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_wake_word_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchWakeWord"
+                        style="@style/Widget_Eiko_RowControl" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
-        <!-- استماع مستمر بلا كلمة تنبيه (المشكلة 2) -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            app:cardCornerRadius="16dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchContinuousListen"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_continuous_title"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/settings_continuous_hint"
-                    android:textSize="13sp"
-                    android:textColor="?android:attr/textColorSecondary" />
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_hands_free" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_hands_free_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchHandsFree"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
-        <!-- فاصل فحص التحديثات -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            app:cardCornerRadius="16dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_update_frequency"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/updateFrequencyValue"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textSize="15sp" />
-
-                <com.google.android.material.slider.Slider
-                    android:id="@+id/sliderUpdateFrequency"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:valueFrom="1"
-                    android:valueTo="72"
-                    android:stepSize="1" />
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_barge_in" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_barge_in_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchBargeIn"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
-        <!-- إعدادات الوكيل (توضيح فقط) -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            app:cardCornerRadius="16dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_agent_side"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/settings_agent_hint"
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_arabic_tts" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_arabic_tts_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchArabicTts"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/settings_wake_sensitivity" />
+                    <TextView android:id="@+id/wakeSensitivityValue" style="@style/Widget_Eiko_RowDesc" />
+                    <com.google.android.material.slider.Slider android:id="@+id/sliderWakeSensitivity"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:stepSize="50" android:valueFrom="250" android:valueTo="3000" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/settings_model_wake_name" />
+                    <TextView android:id="@+id/wakeModelState" style="@style/Widget_Eiko_RowDesc" android:text="@string/settings_model_download" />
+                    <Button android:id="@+id/btnDownloadWakeModel" style="@style/Widget.Eiko.Button.Outlined"
+                        android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/settings_model_download" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/settings_model_arabic_name" />
+                    <TextView android:id="@+id/arModelState" style="@style/Widget_Eiko_RowDesc" android:text="@string/settings_model_download" />
+                    <Button android:id="@+id/btnDownloadArModel" style="@style/Widget.Eiko.Button.Outlined"
+                        android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/settings_model_download" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <TextView style="@style/TextAppearance_Eiko_Section" android:text="@string/settings_security" />
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_risk_confirm" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_risk_confirm_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchRiskConfirm"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_block_passwords" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_block_passwords_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchBlockPasswords"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_touch_interrupt" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_touch_interrupt_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchTouchInterrupt"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/opt_volume_ptt" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/opt_volume_ptt_desc" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchVolumePtt"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <TextView style="@style/TextAppearance_Eiko_Section" android:text="@string/settings_model" />
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/settings_model" />
+                    <TextView android:id="@+id/modelState" style="@style/Widget_Eiko_RowDesc" android:text="@string/model_missing" />
+                    <Button android:id="@+id/btnImportModel" style="@style/Widget.Eiko.Button.Outlined"
+                        android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/model_import" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/settings_continuous_title" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/settings_continuous_hint" />
+                    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchContinuousListen"
+                        style="@style/Widget_Eiko_RowControl" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout style="@style/Widget_Eiko_Row">
+                    <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/permissions_title" />
+                    <TextView style="@style/Widget_Eiko_RowDesc" android:text="@string/settings_permissions_desc" />
+                    <Button android:id="@+id/btnPermissions" style="@style/Widget.Eiko.Button.Outlined"
+                        android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/permissions_open" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <TextView style="@style/TextAppearance_Eiko_Section" android:text="@string/settings_about" />
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:padding="16dp">
+                <TextView android:id="@+id/aboutVersion" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:textColor="?attr/colorOnSurface"
                     android:textSize="14sp" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp" android:text="@string/about_local_only"
+                    android:textColor="?attr/colorOnSurfaceVariant" android:textSize="12sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.Eiko.Card"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurface">
+            <LinearLayout style="@style/Widget_Eiko_Row">
+                <TextView style="@style/Widget_Eiko_RowTitle" android:text="@string/settings_update_frequency" />
+                <TextView android:id="@+id/updateFrequencyValue" style="@style/Widget_Eiko_RowDesc" />
+                <com.google.android.material.slider.Slider android:id="@+id/sliderUpdateFrequency"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:stepSize="1" android:valueFrom="1" android:valueTo="24" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>

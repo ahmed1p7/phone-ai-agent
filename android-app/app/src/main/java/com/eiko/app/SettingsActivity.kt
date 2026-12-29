@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
+import kotlin.concurrent.thread
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import kotlin.math.roundToInt
@@ -23,8 +25,10 @@ import kotlin.math.roundToInt
 class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyThemeFromPrefs()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
+        wireDiveSettings()
 
         val sensitivityValue = findViewById<TextView>(R.id.wakeSensitivityValue)
         val sensitivitySlider = findViewById<Slider>(R.id.sliderWakeSensitivity)
@@ -83,6 +87,119 @@ class SettingsActivity : AppCompatActivity() {
             }
         })
     }
+
+    // ===================== Eiko-Dive 2.4 — الثيم والخيارات =====================
+
+    private fun prefs() = getSharedPreferences("eiko_prefs", MODE_PRIVATE)
+
+    private fun applyThemeFromPrefs() {
+        when (prefs().getString("theme", "dark")) {
+            "light" -> setTheme(R.style.Theme_Eiko_Light)
+            "amoled" -> setTheme(R.style.Theme_Eiko_Amoled)
+            "system" -> Unit
+            else -> setTheme(R.style.Theme_Eiko_Dark)
+        }
+    }
+
+    private fun wireDiveSettings() {
+        val group = findViewById<android.widget.RadioGroup>(R.id.themeGroup)
+        when (prefs().getString("theme", "dark")) {
+            "light" -> group.check(R.id.themeLight)
+            "amoled" -> group.check(R.id.themeAmoled)
+            "system" -> group.check(R.id.themeSystem)
+            else -> group.check(R.id.themeDark)
+        }
+        group.setOnCheckedChangeListener { _, checkedId ->
+            val value = when (checkedId) {
+                R.id.themeLight -> "light"
+                R.id.themeAmoled -> "amoled"
+                R.id.themeSystem -> "system"
+                else -> "dark"
+            }
+            prefs().edit().putString("theme", value).apply()
+            OverlayManager.applyTheme(this)
+            Toast.makeText(this, R.string.theme_applied, Toast.LENGTH_SHORT).show()
+        }
+        bindSwitch(R.id.switchWakeWord, "wake_enabled") { WakeWordService.setEnabled(this, it) }
+        bindSwitch(R.id.switchHandsFree, "hands_free") {
+            DiveRuntime.handsFree = it; OverlayManager.setHandsFreeRing(it)
+        }
+        bindSwitch(R.id.switchBargeIn, "barge_in") { VoiceEngine.bargeInEnabled = it }
+        bindSwitch(R.id.switchArabicTts, "arabic_tts") { VoiceEngine.arabicTtsEnabled = it }
+        bindSwitch(R.id.switchRiskConfirm, "risk_confirm") { VoiceEngine.riskConfirmEnabled = it }
+        bindSwitch(R.id.switchBlockPasswords, "block_passwords") { VoiceEngine.blockPasswords = it }
+        bindSwitch(R.id.switchTouchInterrupt, "touch_interrupt") { VoiceEngine.touchInterrupt = it }
+        bindSwitch(R.id.switchVolumePtt, "volume_ptt") { }
+        val modelState = findViewById<TextView>(R.id.modelState)
+        findViewById<Button>(R.id.btnImportModel).setOnClickListener { Haptics.tap(this); pickModelFile() }
+        modelState.text = modelStateText()
+        findViewById<Button>(R.id.btnPermissions).setOnClickListener {
+            startActivity(Intent(this, PermissionsActivity::class.java))
+        }
+        findViewById<TextView>(R.id.aboutVersion).text =
+            getString(R.string.version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+    }
+
+    private fun bindSwitch(id: Int, key: String, onChange: (Boolean) -> Unit) {
+        val view = findViewById<MaterialSwitch>(id) ?: return
+        view.isChecked = prefs().getBoolean(key, true)
+        view.setOnCheckedChangeListener { _, checked ->
+            prefs().edit().putBoolean(key, checked).apply()
+            Haptics.tap(this); onChange(checked)
+        }
+    }
+
+    private fun modelStateText(): String {
+        val dir = java.io.File(getExternalFilesDir(null) ?: filesDir, "models")
+        val gguf = dir.listFiles()?.firstOrNull { it.extension.equals("gguf", true) }
+        return if (gguf == null) getString(R.string.model_missing)
+        else getString(R.string.model_present, gguf.name, gguf.length() / (1024 * 1024))
+    }
+
+    /** اختيار ملف GGUF من التخزين المحلي (SAF) — يُنسخ داخل التطبيق ولا يغادر الهاتف */
+    private fun pickModelFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "model/gguf"))
+        }
+        startActivityForResult(intent, REQ_MODEL)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_MODEL && resultCode == RESULT_OK) data?.data?.let { copyModel(it) }
+    }
+
+    private fun copyModel(uri: android.net.Uri) {
+        thread {
+            try {
+                val dir = java.io.File(getExternalFilesDir(null) ?: filesDir, "models")
+                dir.mkdirs()
+                val name = queryDisplayName(uri) ?: "model.gguf"
+                val target = java.io.File(dir, name)
+                contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } }
+                runOnUiThread {
+                    findViewById<TextView>(R.id.modelState).text = modelStateText()
+                    Toast.makeText(this, R.string.model_imported, Toast.LENGTH_LONG).show()
+                    DeviceControlService.log("النموذج المحلي: استُورد ${target.name}")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, getString(R.string.model_import_failed, e.message), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: android.net.Uri): String? = try {
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+        }
+    } catch (_: Exception) { null }
+
+    companion object { private const val REQ_MODEL = 7101 }
 
     /** تثبيت قيمة على خطوة المنزلق داخل الحدود — قيم المعايرة الكسرية لا تكسر المنزلق */
     private fun snapToStep(value: Float, from: Float, to: Float, step: Float): Float {

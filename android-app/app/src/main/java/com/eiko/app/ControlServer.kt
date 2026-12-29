@@ -44,11 +44,20 @@ class ControlServer(private val service: DeviceControlService) :
                     "/notifications" -> json(notifications(session))
                     // الجزء 4 — جهات الاتصال للوكيل: ?query=نص&limit=30 (يحتاج READ_CONTACTS ممنوحة)
                     "/contacts" -> json(contacts(session))
+                    // Eiko-Dive 1 — حالة الغوص والصوت
+                    "/dive/state" -> json(DiveRuntime.snapshotJson().put("ok", true))
+                    "/voice/status" -> json(VoiceEngine.statusJson().put("ok", true))
                     else -> status(404, "مسار غير معروف: $uri")
                 }
                 NanoHTTPD.Method.POST -> when (uri) {
                     "/action" -> handleAction(session)
                     "/wake" -> handleWake(session)
+                    "/tts" -> handleTts(session)
+                    "/ui/step" -> handleUiStep(session)
+                    "/ui/risk" -> handleUiRisk(session)
+                    "/dive/control" -> handleDiveControl(session)
+                    "/dive/task" -> handleDiveTask(session)
+                    "/dive/fast" -> handleDiveFast(session)
                     else -> status(404, "مسار غير معروف: $uri")
                 }
                 else -> status(405, "طريقة غير مدعومة")
@@ -147,7 +156,11 @@ class ControlServer(private val service: DeviceControlService) :
             if (action.isBlank()) {
                 status(400, "الحقل action مطلوب")
             } else {
-                val result = service.doAction(action, args)
+                // Eiko-Dive 1.5 — ActionMutex: إجراء واحد على الشاشة في اللحظة
+                val result = DiveRuntime.actionMutex.run(timeoutMs = 6000L) {
+                    service.doAction(action, args)
+                } ?: JSONObject().put("ok", false)
+                    .put("error", "الشاشة مشغولة بإجراء آخر — أعد المحاولة")
                 if (result.optBoolean("ok", false)) {
                     DeviceControlService.log("نجح: $action — ${result.optString("detail", "")}")
                 } else {
@@ -276,6 +289,70 @@ class ControlServer(private val service: DeviceControlService) :
             30
         }
         return ContactsProvider.endpointJson(service, query, limit)
+    }
+
+    private fun body(session: NanoHTTPD.IHTTPSession): JSONObject? {
+        val files = HashMap<String, String>()
+        return try { session.parseBody(files); JSONObject(files["postData"] ?: "{}") } catch (_: Exception) { null }
+    }
+
+    private fun handleTts(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val b = body(session) ?: return status(400, "JSON غير صالح")
+        if (b.optString("action") == "stop") { VoiceEngine.stopSpeaking(); return json(JSONObject().put("ok", true)) }
+        val text = b.optString("text", "")
+        if (text.isBlank()) return status(400, "الحقل text مطلوب")
+        VoiceEngine.speak(text)
+        return json(JSONObject().put("ok", true).put("action", "speak"))
+    }
+
+    private fun handleUiStep(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val b = body(session) ?: return status(400, "JSON غير صالح")
+        val i = b.optInt("index", 0); val t = b.optInt("total", 0); val text = b.optString("text", "")
+        val st = when (b.optString("status")) {
+            "done" -> FloatingBarView.Status.DONE
+            "error" -> FloatingBarView.Status.ERROR
+            else -> FloatingBarView.Status.WORKING
+        }
+        DiveRuntime.updateStep(i, t, text)
+        OverlayManager.updateStep(i, t, text, st)
+        if (text.isNotBlank()) OverlayManager.addStepLog(text)
+        return json(JSONObject().put("ok", true).put("index", i).put("total", t))
+    }
+
+    private fun handleUiRisk(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val b = body(session) ?: return status(400, "JSON غير صالح")
+        val allowed = OverlayManager.confirmRisk(service, b.optString("title", "تأكيد إجراء حساس"),
+            b.optString("message", ""), b.optLong("timeout_ms", 10_000L).coerceIn(2_000L, 60_000L))
+        return json(JSONObject().put("ok", true).put("allowed", allowed))
+    }
+
+    private fun handleDiveControl(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val b = body(session) ?: return status(400, "JSON غير صالح")
+        return when (b.optString("action")) {
+            "stop" -> json(JSONObject().put("ok", true).put("reply", DiveRuntime.stopTask()))
+            "pause" -> json(JSONObject().put("ok", true).put("reply", DiveRuntime.pauseTask()))
+            "resume" -> json(JSONObject().put("ok", true).put("reply", DiveRuntime.resumeTask()))
+            "hands_free" -> json(JSONObject().put("ok", true).put("hands_free", DiveRuntime.toggleHandsFree(service)))
+            "ptt_start" -> { DiveRuntime.pttStart(service); json(JSONObject().put("ok", true)) }
+            "ptt_stop" -> { DiveRuntime.pttStop(service); json(JSONObject().put("ok", true)) }
+            else -> status(400, "action غير معروف")
+        }
+    }
+
+    private fun handleDiveTask(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val b = body(session) ?: return status(400, "JSON غير صالح")
+        val cmd = b.optString("command", "")
+        if (cmd.isBlank()) return status(400, "الحقل command مطلوب")
+        val slot = DiveRuntime.startTask(cmd)
+        if (slot < 0) return json(JSONObject().put("ok", false).put("error", "كل الخانات مشغولة"))
+        OverlayManager.setActiveTasks(DiveRuntime.activeTaskCount())
+        return json(JSONObject().put("ok", true).put("slot", slot))
+    }
+
+    private fun handleDiveFast(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val b = body(session) ?: return status(400, "JSON غير صالح")
+        val reply = DiveRuntime.fastPathReply(service, b.optString("utterance", ""))
+        return json(JSONObject().put("ok", true).put("handled", reply != null).put("reply", reply ?: ""))
     }
 
     private fun json(o: JSONObject): NanoHTTPD.Response {

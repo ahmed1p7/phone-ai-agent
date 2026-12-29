@@ -2,6 +2,9 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
+        // مرايا احتياطية عند تقييد central — لخطوط البناء
+        maven { url 'https://repo.maven.apache.org/maven2' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
         gradlePluginPortal()
     }
 }
