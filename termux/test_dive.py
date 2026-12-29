@@ -25,6 +25,7 @@ import action_executor
 import local_model
 import local_models
 import screen_reader
+import settle_detector
 import dive_agent
 
 
@@ -301,6 +302,15 @@ class TestDiveAgentLoop(unittest.TestCase):
 
     def setUp(self):
         self.mock = _patch_phone(PhoneMock())
+        # عزل الحلقة عن بطء settle الحقيقي (اختبارات الوحدة بلا انتظار)
+        self._saved_sd = dive_agent.settle_detector
+        self._saved_delay = dive_agent._fallback_delay_s
+        dive_agent.settle_detector = None
+        dive_agent._fallback_delay_s = lambda: 0.001
+
+    def tearDown(self):
+        dive_agent.settle_detector = self._saved_sd
+        dive_agent._fallback_delay_s = self._saved_delay
 
     def _screen(self, signature):
         scr = _old_screen([("زر", True, False, False)])
@@ -391,6 +401,53 @@ class TestModelLaunchFlags(unittest.TestCase):
         self.assertEqual(inf.get("n_gpu_layers"), -1)
 
 
+
+class TestSettleDetector(unittest.TestCase):
+    """Eiko-Dive القسم 4 — كاشف استقرار الشاشة (بصمة، لا sleep ثابت)"""
+
+    def _cap(self, signatures):
+        seq = list(signatures)
+        def fn():
+            if len(seq) > 1:
+                return {"ok": True, "signature": seq.pop(0)}
+            return {"ok": True, "signature": seq[0]}
+        return fn
+
+    def test_stable_immediately(self):
+        info = settle_detector.wait_for_settle(
+            from_signature="s1", stable_ms=20, timeout_ms=800, poll_ms=5,
+            capture_fn=self._cap(["s1", "s1", "s1"]))
+        self.assertTrue(info["settled"])
+        self.assertFalse(info["timeout"])
+        self.assertFalse(info["changed"])
+
+    def test_changes_then_settles(self):
+        info = settle_detector.wait_for_settle(
+            from_signature="s1", stable_ms=20, timeout_ms=800, poll_ms=5,
+            capture_fn=self._cap(["s2", "s2", "s2", "s2"]))
+        self.assertTrue(info["settled"])
+        self.assertTrue(info["changed"])
+        self.assertEqual(info["signature"], "s2")
+
+    def test_never_stable_times_out(self):
+        counter = {"i": 0}
+        def fn():
+            counter["i"] += 1
+            return {"ok": True, "signature": "s{}".format(counter["i"])}
+        info = settle_detector.wait_for_settle(
+            from_signature="s1", stable_ms=5000, timeout_ms=120, poll_ms=5,
+            capture_fn=fn)
+        self.assertFalse(info["settled"])
+        self.assertTrue(info["timeout"])
+        self.assertTrue(info["changed"])
+
+    def test_config_defaults_are_sane(self):
+        # القيم الافتراضية من config المرفق — حدود معقولة للهاتف
+        self.assertLessEqual(settle_detector._cfg_get("settle_timeout_ms", 3000), 5000)
+        self.assertLessEqual(settle_detector._cfg_get("settle_stable_ms", 300), 1000)
+        self.assertGreaterEqual(settle_detector._cfg_get("settle_poll_ms", 250), 100)
+
+
 def _main():
     loader = unittest.TestLoader()
     suite = unittest.TestSuite([
@@ -399,11 +456,12 @@ def _main():
         loader.loadTestsFromTestCase(TestLocalModel),
         loader.loadTestsFromTestCase(TestDiveAgentLoop),
         loader.loadTestsFromTestCase(TestModelLaunchFlags),
+        loader.loadTestsFromTestCase(TestSettleDetector),
     ])
     runner = unittest.TextTestRunner(verbosity=1)
     ok = runner.run(suite).wasSuccessful()
     print("=" * 48)
-    print("Eiko-Dive: كل اختبارات القسم 2 ناجحة" if ok else "فشلت اختبارات Eiko-Dive")
+    print("Eiko-Dive: كل الاختبارات ناجحة" if ok else "فشلت اختبارات Eiko-Dive")
     print("=" * 48)
     sys.exit(0 if ok else 1)
 
