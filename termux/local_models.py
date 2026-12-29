@@ -151,6 +151,30 @@ def _pick_port_for(kind):
     return picked
 
 
+def _llama_extra_flags(cfg):
+    """
+    Eiko-Dive القسم 3 — أعلام الاستدلال من config["inference"]:
+      n_gpu_layers → -ngl N (‎-1 = كل الطبقات على GPU)
+      no_mmap      → --no-mmap (تثبيت الأوزان في رام — يمنع تقطيع الاستدلال)
+      n_parallel   → -np N (رصيد سياقات متوازية)
+      n_threads    → -t N
+    دالة نقية قابلة للاختبار — ترجع قائمة أعلام (قد تكون فارغة).
+    """
+    inf = cfg.get("inference") or {}
+    if not isinstance(inf, dict):
+        return []
+    flags = []
+    if inf.get("n_gpu_layers") is not None:
+        flags += ["-ngl", str(inf.get("n_gpu_layers"))]
+    if inf.get("no_mmap"):
+        flags.append("--no-mmap")
+    if inf.get("n_parallel") is not None:
+        flags += ["-np", str(inf.get("n_parallel"))]
+    if inf.get("n_threads") is not None:
+        flags += ["-t", str(inf.get("n_threads"))]
+    return flags
+
+
 def ensure_server(kind):
     """
     ضمان عمل خادم llama.cpp للطبقة — بلا تعارض منافذ إطلاقاً:
@@ -182,12 +206,12 @@ def ensure_server(kind):
     if kind == "text":
         model = cfg.get("local_text_model", "")
         cmd = [binary, "-m", model, "--host", "127.0.0.1", "--port", str(port),
-               "-c", "2048", "--temp", "0.1"]
+               "-c", "2048", "--temp", "0.1"] + _llama_extra_flags(cfg)
     else:
         model = cfg.get("local_vision_model", "")
         mmproj = cfg.get("local_vision_mmproj", "")
         cmd = [binary, "-m", model, "--mmproj", mmproj, "--host", "127.0.0.1",
-               "--port", str(port), "-c", "2048", "--temp", "0.1"]
+               "--port", str(port), "-c", "2048", "--temp", "0.1"] + _llama_extra_flags(cfg)
 
     try:
         popen_kwargs = {"stdout": subprocess.DEVNULL,

@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import phone
 import action_executor
 import local_model
+import local_models
 import screen_reader
 import dive_agent
 
@@ -356,6 +357,40 @@ class TestDiveAgentLoop(unittest.TestCase):
         self.assertFalse(result["success"])
 
 
+
+class TestModelLaunchFlags(unittest.TestCase):
+    """Eiko-Dive القسم 3 — أعلام الاستدلال من config inference"""
+
+    def test_full_flags(self):
+        cfg = {"inference": {"n_gpu_layers": -1, "no_mmap": True,
+                             "n_parallel": 1, "n_threads": 4}}
+        self.assertEqual(local_models._llama_extra_flags(cfg),
+                         ["-ngl", "-1", "--no-mmap", "-np", "1", "-t", "4"])
+
+    def test_empty_and_missing(self):
+        self.assertEqual(local_models._llama_extra_flags({}), [])
+        self.assertEqual(local_models._llama_extra_flags({"inference": {}}), [])
+        self.assertEqual(local_models._llama_extra_flags({"inference": "bad"}), [])
+        self.assertEqual(local_models._llama_extra_flags(
+            {"inference": {"no_mmap": False}}), [])
+
+    def test_gpu_only(self):
+        self.assertEqual(local_models._llama_extra_flags(
+            {"inference": {"n_gpu_layers": 20}}), ["-ngl", "20"])
+
+    def test_dive_section_in_shipped_config(self):
+        """config.json المرفق يحوي قسم dive مع القيم الموثقة"""
+        import json as _json
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "config.json"), encoding="utf-8") as f:
+            cfg = _json.load(f)
+        d = cfg.get("dive") or {}
+        self.assertEqual(d.get("max_steps"), 30)
+        self.assertGreaterEqual(d.get("som_budget"), 20)
+        inf = cfg.get("inference") or {}
+        self.assertEqual(inf.get("n_gpu_layers"), -1)
+
+
 def _main():
     loader = unittest.TestLoader()
     suite = unittest.TestSuite([
@@ -363,6 +398,7 @@ def _main():
         loader.loadTestsFromTestCase(TestActionExecutor),
         loader.loadTestsFromTestCase(TestLocalModel),
         loader.loadTestsFromTestCase(TestDiveAgentLoop),
+        loader.loadTestsFromTestCase(TestModelLaunchFlags),
     ])
     runner = unittest.TextTestRunner(verbosity=1)
     ok = runner.run(suite).wasSuccessful()

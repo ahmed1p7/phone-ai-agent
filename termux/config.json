@@ -16,6 +16,25 @@
   "llama_port_vision": 8082,
   "local_vision_enabled": false,
 
+  "dive": {
+    "enabled": true,
+    "max_steps": 30,
+    "som_budget": 40,
+    "settle_timeout_ms": 3000,
+    "settle_stable_ms": 300,
+    "settle_poll_ms": 250,
+    "fallback_delay_s": 0.8,
+    "back_model": "",
+    "front_model": ""
+  },
+
+  "inference": {
+    "n_gpu_layers": -1,
+    "no_mmap": true,
+    "n_parallel": 1,
+    "n_threads": 4
+  },
+
   "asr": {
     "engine": "termux",
     "language": "ar",
