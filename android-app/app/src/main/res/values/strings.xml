@@ -190,4 +190,12 @@
     <string name="settings_model_extracting">فك الضغط…</string>
     <string name="settings_model_done">اكتمل ✓ — أعد تشغيل خدمة الاستماع من الشاشة الرئيسية</string>
     <string name="settings_model_failed">فشل التنزيل — جرّب مجدداً على واي فاي</string>
+
+    <!-- Eiko-Dive القسم 1 — الزر العائم ولوحة الإعدادات السريعة -->
+    <string name="orb_desc">زر إيكو العائم — نقرة: تفعيل/إيقاف الاستماع، سحب: نقله، ضغطة مطولة: فتح التطبيق</string>
+    <string name="orb_wake_started">الاستماع الدائم يعمل — قل: يا إيكو ثم أمرك</string>
+    <string name="orb_wake_stopped">أُوقف الاستماع الدائم</string>
+    <string name="orb_permission_needed">امنح إيكو صلاحية الميكروفون من التطبيق أولاً (مرة واحدة)</string>
+    <string name="orb_model_missing">نموذج كلمة التنبيه غير موجود — افتح التطبيق لاستيراده</string>
+    <string name="tile_dive_subtitle">الاستماع الدائم</string>
 </resources>

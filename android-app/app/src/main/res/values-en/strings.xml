@@ -178,4 +178,12 @@
     <string name="settings_model_extracting">Extracting…</string>
     <string name="settings_model_done">Done \u2713 — restart listening from the main screen</string>
     <string name="settings_model_failed">Download failed — try again on Wi-Fi</string>
+
+    <!-- Eiko-Dive part 1 — floating orb and quick settings tile -->
+    <string name="orb_desc">Eiko floating orb — tap: toggle listening, drag: move, long press: open app</string>
+    <string name="orb_wake_started">Always-on listening is running — say: Eiko then your command</string>
+    <string name="orb_wake_stopped">Always-on listening stopped</string>
+    <string name="orb_permission_needed">Grant Eiko microphone permission from the app first (one time)</string>
+    <string name="orb_model_missing">Wake word model missing — open the app to import it</string>
+    <string name="tile_dive_subtitle">Always-on listening</string>
 </resources>

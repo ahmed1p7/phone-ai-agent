@@ -335,6 +335,8 @@ class MainActivity : AppCompatActivity() {
     private fun toggleWake() {
         if (WakeWordService.active) {
             WakeWordService.requestStop(this)
+            // Eiko-Dive القسم 1 — إخفاء الزر العائم عند إيقاف الاستماع
+            OverlayOrb.hide(this)
             Toast.makeText(this, R.string.wake_stopped, Toast.LENGTH_SHORT).show()
             return
         }
@@ -350,6 +352,9 @@ class MainActivity : AppCompatActivity() {
         WakeWordService.setEnabled(this, true)
         try {
             WakeWordService.requestStart(this)
+            // Eiko-Dive القسم 1 — إظهار الزر العائم مع بدء الاستماع
+            // (يظهر فقط إن كانت صلاحية «العرض فوق التطبيقات» ممنوحة)
+            OverlayOrb.show(this)
             Toast.makeText(this, R.string.wake_started, Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, R.string.wake_start_failed, Toast.LENGTH_LONG).show()
