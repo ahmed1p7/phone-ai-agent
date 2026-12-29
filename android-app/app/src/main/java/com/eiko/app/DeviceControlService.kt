@@ -167,6 +167,10 @@ class DeviceControlService : AccessibilityService() {
                 val uiTree = JSONArray()
                 walkNode(root, 0, 0, nodes, uiTree, maxNodes)
                 val m = resources.displayMetrics
+                // Eiko-Dive القسم 1 — Set-of-Marks + بصمة الشاشة + لوحة المفاتيح:
+                // يبنيها ScreenTreeExtractor من نفس شجرة nodes في نفس المرور —
+                // الوكيل في Termux يراها في JSON /screen فوراً (بلا لقطة صورة).
+                val elements = ScreenTreeExtractor.fromNodes(nodes)
                 JSONObject()
                     .put("ok", true)
                     .put("app", currentPackage)          // للتوافق مع الإصدار الأول
@@ -179,9 +183,22 @@ class DeviceControlService : AccessibilityService() {
                     .put("count", nodes.length())
                     .put("ui_tree", uiTree)
                     .put("nodes", nodes)
+                    .put("keyboard", imeOpen())
+                    .put("som", ScreenTreeExtractor.somJson(ScreenTreeExtractor.buildMarks(elements)))
+                    .put("signature", ScreenTreeExtractor.signature(elements, currentPackage, imeOpen()))
             }
         }
         return result ?: JSONObject().put("ok", false).put("error", "انتهت مهلة قراءة الشاشة")
+    }
+
+    /**
+     * Eiko-Dive القسم 1 — هل لوحة المفاتيح مفتوحة الآن؟ (جزء من بصمة الشاشة:
+     * فتح/إغلاق لوحة المفاتيح تغيّر معنوي يستحق أن يراه النموذج وsettle_detector)
+     */
+    private fun imeOpen(): Boolean = try {
+        windows.any { it != null && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    } catch (_: Exception) {
+        false
     }
 
     /** الميزة 4 — الاسم الظاهر للتطبيق (ليبل الحزمة) — فارغ عند الفشل الهادئ */

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Eiko-Dive القسم 1 — خلفية الزر العائم: دائرة بلون إيكو الرئيسي مع حافة نصف شفافة -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#E60F6E5F" />
+    <stroke android:width="3dp" android:color="#CCFFFFFF" />
+</shape>
