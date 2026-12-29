@@ -79,13 +79,21 @@ class PairingActivity : AppCompatActivity() {
 
 /**
  * الميزة 1 — بناء أمر Termux الكامل (منطق نقي — قابل للاختبار في JVM):
- * يثبّت بايثون، يستنسخ مجلد الوكيل، يكتب الرمز في .env، ثم --connect يتحقق
- * ويطبع «✅ إيكو جاهز». القالب ثابت والرمز فقط يُدمج فيه.
+ * يثبّت بايثون، يدخل مستودع الوكيل (الاستنساخ الاحتياطي إن غاب)، يكتب الرمز
+ * في .env، ثم --connect يتحقق ويطبع «✅ إيكو جاهز». القالب ثابت والرمز
+ * وحده يُدمج فيه.
+ *
+ * v3.2 — المسار القانوني للمستودع هو ~/eiko (يفترضه TermuxLauncher وREADME
+ * والوثائق كلها)؛ كان هنا ~/phone-ai-agent ففشل الأمر عند من استنسخ في ~/eiko.
+ * أسبقية && / || من اليسار: (pkg && cd) || (git clone) ثم cd ثانية ثم .env
+ * ثم --connect — فيعمل الأمر في الحالتين: مستودع موجود أو هاتف جديد بلا مستودع.
  */
 object PairingCommand {
     const val TEMPLATE =
-        "pkg install -y python && cd ~/phone-ai-agent/termux && " +
-                "echo \"EIKO_TOKEN=%s\" > .env && python eiko.py --connect"
+        "pkg install -y python && cd ~/eiko/termux || " +
+        "git clone https://github.com/ahmed1p7/phone-ai-agent.git ~/eiko && " +
+        "cd ~/eiko/termux && " +
+        "echo \"EIKO_TOKEN=%s\" > .env && python eiko.py --connect"
 
     fun build(token: String): String = String.format(TEMPLATE, token)
 }
