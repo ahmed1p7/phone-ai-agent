@@ -120,7 +120,19 @@ def think(task, screen_json, history="", image_path=None, apps_line=""):
     """
     تفكير الرؤية السحابية: يأخذ المهمة + الشاشة + ملخص الخطوات،
     ويعيد قراراً: {"action": "...", "args": {...}, "reason": "..."}
+
+    Eiko-Dive (قيد إلزامي — محلي بالكامل بلا استثناء):
+    هذه الطبقة معطلة هيكلياً ما لم يضبط المستخدم صراحةً
+    EIKO_ALLOW_CLOUD=1 (ولو فُتح cloud_vision في config بالخطأ).
+    أثرها: قرار done فوري برسالة واضحة — لا يرسل شيئاً لأي خادم.
     """
+    if os.environ.get("EIKO_ALLOW_CLOUD", "") != "1":
+        return {
+            "action": "done",
+            "args": {"success": False,
+                     "detail": "الطبقة السحابية معطلة — إيكو يعمل محلياً بالكامل"},
+            "reason": "مقفل محلياً: بلا اتصال خارجي (Eiko-Dive)",
+        }
     _check_key()
 
     text_part = "المهمة: {}\n\n{}\n\nملخص الخطوات السابقة:\n{}\n\nشجرة الشاشة الحالية (JSON):\n{}".format(
@@ -166,6 +178,9 @@ def think(task, screen_json, history="", image_path=None, apps_line=""):
 
 
 def verify(task, screen_json):
+    """(معطل افتراضياً — نفس قفل think: لا اتصال خارجي بلا EIKO_ALLOW_CLOUD=1)"""
+    if os.environ.get("EIKO_ALLOW_CLOUD", "") != "1":
+        return False
     """
     التحقق النهائي: هل تحققت المهمة فعلاً على الشاشة الأخيرة؟
     يرجع: {"success": true/false, "summary": "شرح بالعربية"}
