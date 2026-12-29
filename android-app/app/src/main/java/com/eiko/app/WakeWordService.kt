@@ -14,6 +14,9 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.NoiseSuppressor
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
@@ -35,34 +38,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * M3 — خدمة كلمة التنبيه داخل تطبيق إيكو (خدمة أمامية من نوع microphone):
- *
- * التدفق: تسمع «يا إيكو» (نموذج Vosk محلي بقائمة كلمات) → نغمة تأكيد →
- * تسجيل الأمر (حتى 8 ثوان، يتوقف بعد 1.5 ثانية سكون) → تسليمه لوكيل Termux
- * عبر POST http://127.0.0.1:8090/wake-command برمز الإقران (نقطة النهاية الموحدة للجسر M2/M3).
- *
- * الوحدة 1 — إصلاح جذر «سمع كلمة التنبيه لكن الوكيل غير متصل»: التسليم يمر
- * ببوابة صحة GET /health (بلا رمز، 500ms → 1s → 2s) ثم رمز طازج يُقرأ عند
- * كل POST، وإعادة إرسال كل 3 ثوان حتى 30 ثانية، وفشل مصنَّف (ميت/401/404/5xx)
- * بإشعار سبب محدد وزرّي [إعادة إرسال الأمر][تشغيل الوكيل] — القرارات النقية
- * كلها في BridgeClient (مختبرة بلا شبكة)، هذه الخدمة تنفّذ فقط.
- *
- * البوابات:
- *  - البطارية أقل من 15% → توقّف مؤقت عن الاستماع (استئناف تلقائي).
- *  - أثناء مكالمة هاتفية → توقّف مؤقت (لا يسمع مكالمتك).
- *
- * نموذج Vosk (Apache-2.0، بلا حساب ولا مفتاح): ضع مجلد نموذج صغير (مثل
- * vosk-model-small-en-us-0.15) في Android/data/com.eiko.app/files/wake-model/
- * — أو استورده بضغطة زر من الشاشة الرئيسية.
- *
- * بورصبين (Porcupine) بديل أدق لكنه يحتاج حساب Picovoice + مفتاح AccessKey —
- * اتركه اختيارياً (انظر README): Vosk الافتراضي بلا أي أسرار.
- *
- * ملاحظة أندرويد 14: نوع microphone خدمة أمامية لا يُسمح ببدئه من BOOT_COMPLETED
- * مباشرة — لذا نبدأه من خدمة إمكانية الوصول (تربطها تلقائياً بعد الإقلاع)،
- * وإن رفض النظام: إشعار بأمر فتح التطبيق (ضغطة واحدة تفعّل الخدمة).
- */
 class WakeWordService : Service() {
 
     companion object {
@@ -77,10 +52,8 @@ class WakeWordService : Service() {
         private const val KEY_PHRASES = "wake_phrases"
         private const val KEY_SILENCE_RMS = "wake_silence_rms"
 
-        // الاستماع المستمر (بلا كلمة تنبيه) — المفتاح عمّان لشاشة الإعدادات
         private const val KEY_CONTINUOUS = "wake_continuous"
 
-        // الجزء 2 — مفتاحا التخزين علنان لشاشة الإعدادات (نفس المكان الذي تقرأه الخدمة)
         const val PREFS_NAME = PREFS
         const val KEY_SILENCE_NAME = KEY_SILENCE_RMS
         const val KEY_CONTINUOUS_NAME = KEY_CONTINUOUS
@@ -93,6 +66,7 @@ class WakeWordService : Service() {
         const val SILENCE_STOP_MS = 1500
         const val MIN_COMMAND_MS = 400
         const val SAMPLE_RATE = 16000
+        const val MAX_CONTINUOUS_MS = 10000L
 
         @Volatile var current: WakeWordService? = null
 
@@ -107,7 +81,6 @@ class WakeWordService : Service() {
                 .edit().putBoolean(KEY_ENABLED, value).apply()
         }
 
-        /** الاستماع المستمر بلا كلمة تنبيه — كل جملة تُقطّع بالسكون وتُسلّم صوتاً للوكيل */
         fun continuousMode(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean(KEY_CONTINUOUS, false)
@@ -122,7 +95,6 @@ class WakeWordService : Service() {
                 .getString(KEY_PHRASES, DEFAULT_PHRASES)!!
                 .split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
-        /** موقع نموذج Vosk: مجلد wake-model بجوار ملفات التطبيق */
         fun modelDir(context: Context): File? {
             for (base in listOf(context.getExternalFilesDir(null), context.filesDir)) {
                 if (base == null) continue
@@ -132,7 +104,9 @@ class WakeWordService : Service() {
             return null
         }
 
-        /** حالة فورية لكل المسارات (/ping و /wake و --wake-test) */
+        fun arabicDir(context: Context): File? =
+            VoskModels.dir(context, VoskModels.Kind.ARABIC)
+
         fun statusJson(context: Context): JSONObject {
             val battery = batteryPct(context)
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -145,6 +119,8 @@ class WakeWordService : Service() {
                 .put("continuous", continuousMode(context))
                 .put("model_ok", modelDir(context) != null)
                 .put("model_path", modelDir(context)?.absolutePath ?: "")
+                .put("ar_model", arabicDir(context) != null)
+                .put("ar_model_path", arabicDir(context)?.absolutePath ?: "")
                 .put("phrases", JSONArray(phrases(context)))
                 .put("enabled_pref", isEnabled(context))
                 .put("hits", srv?.hits?.get() ?: 0)
@@ -176,18 +152,11 @@ class WakeWordService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getFloat(KEY_SILENCE_RMS, DEFAULT_SILENCE_RMS.toFloat()).toDouble()
 
-        /** الجزء 2 — ضبط حد السكون من شاشة الإعدادات (دالة واحدة لتطابق المفاتيح) */
         fun setSilenceRms(context: Context, value: Double) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putFloat(KEY_SILENCE_RMS, value.toFloat()).apply()
         }
 
-        /**
-         * بدء الخدمة (من الشاشة أو من خدمة إمكانية الوصول بعد الإقلاع).
-         * بوابة الصلاحية أولاً (إصلاح انهيار أندرويد 14): startForeground بنوع
-         * microphone بلا صلاحية RECORD_AUDIO يرمي SecurityException ويطيح
-         * بالعملية — فلا نبدأ الخدمة أصلاً إن لم تُمنح الصلاحية، ونرجع السبب.
-         */
         fun requestStart(context: Context): Boolean {
             if (!WakeAudioPermission.granted(context)) {
                 DeviceControlService.log(
@@ -213,12 +182,10 @@ class WakeWordService : Service() {
     val hits = AtomicInteger(0)
     val commandsSent = AtomicInteger(0)
 
-    // الوحدة 1 — آخر أمر لم يُسلَّم (لزر «إعادة إرسال الأمر» في إشعار الفشل)
     @Volatile private var lastCommandText: String? = null
     @Volatile private var lastCommandWav: ByteArray? = null
     @Volatile private var delivering = false
 
-    /** رمز الإقران طازج دائماً: يُقرأ من SharedPreferences لحظة كل POST (لا نسخة onCreate) */
     internal val tokenHolder = BridgeClient.TokenHolder { AuthToken.get(this) }
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
@@ -226,14 +193,16 @@ class WakeWordService : Service() {
     @Volatile private var stopFlag = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Volatile private var micCooldownUntilMs = 0L
+
+    @Volatile private var arModel: Model? = null
+    @Volatile private var arModelError: String = ""
+    private var arModelLoader: Thread? = null
+
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         current = this
-        // إصلاح انهيار أندرويد 14: فحص الصلاحية قبل أي startForeground —
-        // startForeground بنوع microphone بلا RECORD_AUDIO يرمي SecurityException.
-        // كل مسارات البدء تفحص الصلاحية قبل استدعاء requestStart، وهذه الطبقة
-        // الثانية تحمي من حالة نادرة: سحب الإذن من الإعدادات أثناء بدء الخدمة.
         if (ACTION_STOP != intent?.action && !WakeAudioPermission.granted(this)) {
             lastError = "صلاحية الميكروفون غير ممنوحة"
             DeviceControlService.log("كلمة التنبيه: صلاحية الميكروفون غير ممنوحة — افتح التطبيق واضغط زر التفعيل")
@@ -243,7 +212,6 @@ class WakeWordService : Service() {
         try {
             startForegroundWithNotification()
         } catch (e: SecurityException) {
-            // رفض النظام بنوع microphone رغم الفحص (سباق سحب الإذن) — نتوقف بأمان
             lastError = "رفض النظام خدمة الميكروفون: ${e.message}"
             DeviceControlService.log("كلمة التنبيه: رفض النظام بدء الخدمة — ${e.message}")
             try { stopSelf() } catch (_: Exception) {}
@@ -253,7 +221,6 @@ class WakeWordService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        // الوحدة 1 — زر «إعادة إرسال الأمر» من إشعار فشل التسليم
         if (ACTION_RETRY_COMMAND == intent?.action) {
             WakeNotifier.cancel(this)
             retryLastCommand()
@@ -264,13 +231,10 @@ class WakeWordService : Service() {
             stopFlag = false
             wakeThread = Thread { wakeLoop() }.also { it.start() }
         }
+        ensureArabicModelAsync()
         return START_STICKY
     }
 
-    /**
-     * نوم قابل للمقاطعة بإشارة التوقف — حلقة الاستماع كانت تنام حتى 30 ثانية
-     * (بطارية منخفضة) متجاهلةً stopFlag فتتأخر إيقاف الخدمة وإغلاق الميكروفون.
-     */
     private fun stopAwareSleep(ms: Long) {
         var left = ms
         while (left > 0 && !stopFlag) {
@@ -284,7 +248,8 @@ class WakeWordService : Service() {
         stopFlag = true
         current = null
         isRunning = false
-        // فك مستمع الرمز (الوحدة 1) — لا تسريبه مع إعادة تشغيل الخدمة
+        try { arModel?.close() } catch (_: Exception) {}
+        arModel = null
         prefsListener?.let { l ->
             try {
                 getSharedPreferences(AuthToken.PREFS_NAME, Context.MODE_PRIVATE)
@@ -296,25 +261,28 @@ class WakeWordService : Service() {
         super.onDestroy()
     }
 
-    // ================= حلقة الاستماع لكلمة التنبيه =================
-
     private fun wakeLoop() {
         var model: Model? = null
         var recognizer: Recognizer? = null
         var lastModelAttempt = 0L
 
         while (!stopFlag) {
-            // الاستماع المستمر (بلا كلمة تنبيه): يُفحص كل دورة — يكفي إطفاء/تشغيل
-            // المفتاح من الإعدادات (والخدمة تعاد هناك أيضاً كتغذية فورية). دورة
-            // الاستماع المستمر تخرج وحدها عند إطفاء الوضع فتُكمل بكلمة التنبيه.
             if (continuousMode(this)) {
-                continuousListenLoop()
+                if (VoskModels.present(this, VoskModels.Kind.ARABIC)) {
+                    continuousVoskLoop()
+                } else {
+                    continuousListenLoop()
+                }
                 if (stopFlag) break
                 continue
             }
             val dir = modelDir(this)
             if (dir == null) {
-                lastError = "نموذج كلمة التنبيه غير موجود (wake-model)"
+                if (VoskModels.present(this, VoskModels.Kind.ARABIC)) {
+                    arabicWakeLoop()
+                    continue
+                }
+                lastError = "نموذج كلمة التنبيه غير موجود (wake-model) — نزّل نموذجي الصوت من الإعدادات"
                 isRunning = false
                 stopAwareSleep(5000)
                 continue
@@ -353,7 +321,6 @@ class WakeWordService : Service() {
                 }
             }
 
-            // فتح الميكروفون (16kHz أحادي PCM16)
             val bufSize = maxOf(AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
             var audioRecord: AudioRecord? = null
@@ -371,7 +338,6 @@ class WakeWordService : Service() {
                 val buf = ByteArray(4096)
                 var prefChecks = 0
                 while (!stopFlag) {
-                    // البوابات: بطارية منخفضة أو مكالمة → توقف مؤقت (نوم يقبل الإيقاف)
                     val battery = batteryPct(this)
                     if (battery != null && battery < BATTERY_MIN) {
                         stopAwareSleep(30000)
@@ -383,8 +349,6 @@ class WakeWordService : Service() {
                         stopAwareSleep(2000)
                         continue
                     }
-                    // كل ~6 ثوان: هل شُغّل الاستماع المستمر من الإعدادات؟
-                    // (خطة احتياط إن فشلت إعادة تشغيل الخدمة هناك)
                     prefChecks++
                     if (prefChecks >= 50) {
                         prefChecks = 0
@@ -417,19 +381,6 @@ class WakeWordService : Service() {
         }
     }
 
-    // ================= الاستماع المستمر (بلا كلمة تنبيه) =================
-
-    /**
-     * وضع الاستماع المستمر (بلا «يا إيكو»): كل جملة تُقطّع بنفس حد السكون
-     * (RMS أقل من العتبة 1.5 ثانية، أو 8 ثوان حداً أقصى) ثم تُسلَّم صوتاً
-     * للوكيل على 8090 — هو يفكها بـ vosk/whisper في Termux. المزايا:
-     *  - بلا نموذج Vosk في التطبيق (mode الشاشة الرئيسية بلا استيراد).
-     *  - بلا المتعرف الصوتي للنظام — الميكروفون بيد هذه الخدمة وحدها
-     *    فلا تعارض مع Termux:API.
-     *  - القرار النقي (متى تنتهي الجملة) في WakeAudio.segmentVerdict — مختبر.
-     * يخرج فقط عند: التوقف، أو إطفاء الوضع من الإعدادات (تُعاد الخدمة
-     * فتدخل مسار كلمة التنبيه من جديد).
-     */
     private fun continuousListenLoop() {
         lastError = ""
         val bufSize = maxOf(AudioRecord.getMinBufferSize(
@@ -447,13 +398,12 @@ class WakeWordService : Service() {
             }
             isRunning = true
             audioRecord.startRecording()
-            val buf = ByteArray(3200)                     // 200ms في كل قراءة
+            val buf = ByteArray(3200)
             val bytesPerMs = SAMPLE_RATE / 1000 * 2
             val threshold = silenceRms(this)
             DeviceControlService.log("الاستماع المستمر: يعمل — كل جملة (فوق 0.5 ثانية) تصير أمراً")
 
             while (!stopFlag) {
-                // بوابات الاستئناف نفسها: بطارية منخفضة / مكالمة
                 val battery = batteryPct(this)
                 if (battery != null && battery < BATTERY_MIN) {
                     stopAwareSleep(30000)
@@ -465,10 +415,8 @@ class WakeWordService : Service() {
                     stopAwareSleep(2000)
                     continue
                 }
-                // أطفأ المستخدم الوضع من الإعدادات؟ اخرج للحلقة الخارجية
                 if (!continuousMode(this)) break
 
-                // ١) انتظر بداية كلام — نافذة أعلى من حد السكون
                 var n = audioRecord.read(buf, 0, buf.size)
                 if (n <= 0) {
                     stopAwareSleep(100)
@@ -476,7 +424,6 @@ class WakeWordService : Service() {
                 }
                 if (WakeAudio.rms16(buf, n) < threshold) continue
 
-                // ٢) سجّل الجملة حتى حد السكون أو الحد الأقصى
                 val pcm = ByteArrayOutputStream()
                 pcm.write(buf, 0, n)
                 var totalMs = n / bytesPerMs.toLong()
@@ -494,7 +441,6 @@ class WakeWordService : Service() {
                             MAX_COMMAND_MS.toLong(), SILENCE_STOP_MS.toLong())) {
                         WakeAudio.SegmentVerdict.RECORD -> {}
                         WakeAudio.SegmentVerdict.DELIVER -> {
-                            // ٣) نغمة تأكيد ثم تسليم الصوت للوكيل (يفكه في Termux)
                             try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).let {
                                 it.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                                 SystemClock.sleep(150); it.release() }
@@ -504,9 +450,9 @@ class WakeWordService : Service() {
                                 commandsSent.incrementAndGet()
                                 DeviceControlService.log("الاستماع المستمر: سُلّمت جملة للوكيل ✓")
                             }
-                            break   // انتهت الجملة — عُد لانتظار الجملة التالية
+                            break
                         }
-                        WakeAudio.SegmentVerdict.DROP -> break   // نبضة ضجيج — تجاهل وانتظر
+                        WakeAudio.SegmentVerdict.DROP -> break
                     }
                     if (SystemClock.elapsedRealtime() - startedAt > MAX_COMMAND_MS + 300) break
                 }
@@ -520,7 +466,6 @@ class WakeWordService : Service() {
         }
     }
 
-    /** سماع كلمة التنبيه: نغمة، التقاط الأمر، تسليمه للوكيل، استئناف الاستماع */
     private fun onWakeHit(audioRecord: AudioRecord) {
         hits.incrementAndGet()
         DeviceControlService.log("كلمة التنبيه: سُمعت! — جارٍ التقاط الأمر…")
@@ -530,10 +475,12 @@ class WakeWordService : Service() {
 
         try { audioRecord.stop() } catch (_: Exception) {}
 
-        // ١) جرب المتعرف الصوتي للنظام (نص عربي أفضل) — ٦ ثوان
-        var text: String? = trySpeechCommand()
+        var text: String? = voskCommandCapture(audioRecord)
 
-        // ٢) إن لم يعطِ نصاً: سجّل الصوت بنفسك وسلّم الملف للوكيل (يفكه بـ vosk/whisper)
+        if (text.isNullOrBlank()) {
+            text = trySpeechCommand()
+        }
+
         var wav: ByteArray? = null
         if (text.isNullOrBlank()) {
             wav = recordCommand(audioRecord)
@@ -542,19 +489,317 @@ class WakeWordService : Service() {
             }
         }
 
-        // ٣) التسليم للوكيل الدائم في Termux — ببوابات الوحدة 1:
-        //    بوابة صحة + رمز طازج + إعادة إرسال حتى 30 ثانية + إشعار بسبب محدد
         if (!text.isNullOrBlank() || wav != null) {
             if (deliverCommand(text, wav)) {
                 commandsSent.incrementAndGet()
                 DeviceControlService.log("كلمة التنبيه: سُلّم الأمر للوكيل ✓")
             }
-            // عند الفشل: الإشعار بسبب محدد صادر من داخل deliverCommand (لا رسالة عامة)
         }
         try { audioRecord.startRecording() } catch (_: Exception) {}
     }
 
-    /** المتعرف الصوتي للنظام بدون واجهة (يعمل داخل الخدمة) — قد يرجع نصاً عربياً جيداً */
+    private fun ensureArabicModelAsync() {
+        if (arModel != null || arModelLoader?.isAlive == true) return
+        val dir = VoskModels.dir(this, VoskModels.Kind.ARABIC) ?: run {
+            arModelError = "لا يوجد نموذج عربي — نزّله من الإعدادات (نماذج الصوت المحلية)"
+            return
+        }
+        arModelError = ""
+        arModelLoader = Thread({
+            try {
+                val t0 = SystemClock.elapsedRealtime()
+                val m = Model(dir.absolutePath)
+                arModel = m
+                DeviceControlService.log(
+                    "الصوت العربي المحلي: جاهز (${SystemClock.elapsedRealtime() - t0}ms من ${dir.name})")
+            } catch (e: Exception) {
+                arModelError = "فشل تحميل النموذج العربي: ${e.message}"
+                DeviceControlService.log("الصوت العربي المحلي: $arModelError")
+            }
+        }, "eiko-ar-model").also { it.priority = Thread.MIN_PRIORITY; it.start() }
+    }
+
+    private fun voskCommandCapture(audioRecord: AudioRecord): String? {
+        val model = arModel ?: run {
+            ensureArabicModelAsync()
+            return null
+        }
+        if (audioRecord.state != AudioRecord.STATE_INITIALIZED) return null
+        var rec: Recognizer? = null
+        try {
+            rec = Recognizer(model, SAMPLE_RATE.toFloat())
+            audioRecord.startRecording()
+            val buf = ByteArray(3200)
+            val bytesPerMs = (SAMPLE_RATE / 1000 * 2).toLong()
+            var totalMs = 0L
+            var silenceMs = 0L
+            val threshold = silenceRms(this)
+            val startedAt = SystemClock.elapsedRealtime()
+            var got: String? = null
+            while (totalMs < MAX_COMMAND_MS && !stopFlag) {
+                val n = audioRecord.read(buf, 0, buf.size)
+                if (n <= 0) break
+                totalMs += n / bytesPerMs
+                val windowMs = n / bytesPerMs
+                if (WakeAudio.rms16(buf, n) < threshold) silenceMs += windowMs else silenceMs = 0
+                if (rec.acceptWaveForm(buf, n)) {
+                    got = jsonTextRaw(rec.result)
+                    break
+                }
+                if (totalMs > MIN_COMMAND_MS && silenceMs >= SILENCE_STOP_MS) {
+                    got = jsonTextRaw(rec.finalResult)
+                    break
+                }
+                if (SystemClock.elapsedRealtime() - startedAt > MAX_COMMAND_MS + 300) break
+            }
+            try { audioRecord.stop() } catch (_: Exception) {}
+            val clean = got?.let { ArabicVoice.extractCommand(it) } ?: ""
+            return if (clean.isNotEmpty()) clean else null
+        } catch (e: Exception) {
+            lastError = "خطأ الالتقاط العربي المحلي: ${e.message}"
+            try { audioRecord.stop() } catch (_: Exception) {}
+            return null
+        } finally {
+            try { rec?.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun arabicWakeLoop() {
+        ensureArabicModelAsync()
+        val deadline = SystemClock.elapsedRealtime() + 90000L
+        while (arModel == null && arModelError.isEmpty() && !stopFlag &&
+               SystemClock.elapsedRealtime() < deadline) {
+            stopAwareSleep(500)
+        }
+        val model = arModel
+        if (model == null) {
+            DeviceControlService.log(
+                if (arModelError.isNotEmpty()) "كلمة التنبيه العربية: $arModelError — ننام دقيقة ونعيد"
+                else "كلمة التنبيه العربية: النموذج لم يجهز في الوقت — ننام دقيقة ونعيد")
+            isRunning = false
+            stopAwareSleep(60000)
+            return
+        }
+        var recognizer: Recognizer? = null
+        while (!stopFlag) {
+            if (recognizer == null) {
+                try {
+                    recognizer = Recognizer(model, SAMPLE_RATE.toFloat())
+                    lastError = ""
+                } catch (e: Exception) {
+                    lastError = "فشل إنشاء المتعرف العربي: ${e.message}"
+                    stopAwareSleep(5000)
+                    continue
+                }
+            }
+            val bufSize = maxOf(AudioRecord.getMinBufferSize(
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
+            var audioRecord: AudioRecord? = null
+            var fx: List<AudioEffect> = emptyList()
+            try {
+                audioRecord = AudioRecord(
+                    MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 2)
+                if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                    lastError = "تعذر فتح الميكروفون"
+                    SystemClock.sleep(5000)
+                    continue
+                }
+                isRunning = true
+                fx = attachVoiceFx(audioRecord)
+                audioRecord.startRecording()
+                val buf = ByteArray(3200)
+                var prefChecks = 0
+                var hit = false
+                while (!stopFlag) {
+                    val battery = batteryPct(this)
+                    if (battery != null && battery < BATTERY_MIN) { stopAwareSleep(30000); continue }
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    if (am.mode == AudioManager.MODE_IN_CALL ||
+                        am.mode == AudioManager.MODE_IN_COMMUNICATION) { stopAwareSleep(2000); continue }
+                    prefChecks++
+                    if (prefChecks >= 30) {
+                        prefChecks = 0
+                        if (continuousMode(this)) break
+                    }
+                    val n = audioRecord.read(buf, 0, buf.size)
+                    if (n <= 0) { stopAwareSleep(100); continue }
+                    var text: String? = null
+                    if (recognizer!!.acceptWaveForm(buf, n)) {
+                        text = jsonTextRaw(recognizer!!.result)
+                    } else {
+                        text = jsonTextRaw(recognizer!!.partialResult)
+                    }
+                    if (text != null && ArabicVoice.containsWakeWord(text)) {
+                        hit = true
+                        break
+                    }
+                }
+                if (hit && !stopFlag) {
+                    try { audioRecord.stop() } catch (_: Exception) {}
+                    onWakeHit(audioRecord)
+                    try { audioRecord.startRecording() } catch (_: Exception) {}
+                }
+            } catch (e: Exception) {
+                lastError = "خطأ في حلقة كلمة التنبيه العربية: ${e.message}"
+                stopAwareSleep(3000)
+            } finally {
+                releaseVoiceFx(fx)
+                try { audioRecord?.release() } catch (_: Exception) {}
+                isRunning = false
+            }
+            try { recognizer?.close() } catch (_: Exception) {}
+            recognizer = null
+        }
+        try { recognizer?.close() } catch (_: Exception) {}
+    }
+
+    private fun continuousVoskLoop() {
+        lastError = ""
+        ensureArabicModelAsync()
+        val deadline = SystemClock.elapsedRealtime() + 90000L
+        while (arModel == null && arModelError.isEmpty() && !stopFlag &&
+               SystemClock.elapsedRealtime() < deadline) {
+            stopAwareSleep(500)
+        }
+        val model = arModel
+        if (model == null) {
+            DeviceControlService.log(
+                if (arModelError.isNotEmpty()) "الاستماع المستمر المحلي: $arModelError — نرجع لمسار الصوت"
+                else "الاستماع المستمر المحلي: النموذج لم يجهز في الوقت — نرجع لمسار الصوت")
+            continuousListenLoop()
+            return
+        }
+        val bufSize = maxOf(AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
+        var audioRecord: AudioRecord? = null
+        var recognizer: Recognizer? = null
+        try {
+            audioRecord = AudioRecord(
+                MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 2)
+            if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                lastError = "تعذر فتح الميكروفون"
+                isRunning = false
+                stopAwareSleep(5000)
+                return
+            }
+            recognizer = Recognizer(model, SAMPLE_RATE.toFloat())
+            isRunning = true
+            val fx = attachVoiceFx(audioRecord)
+            audioRecord.startRecording()
+            val buf = ByteArray(3200)
+            val bytesPerMs = (SAMPLE_RATE / 1000 * 2).toLong()
+            val threshold = silenceRms(this)
+            var silenceMs = 0L
+            var utteranceMs = 0L
+            var spoke = false
+            DeviceControlService.log("الاستماع المستمر المحلي: يعمل — كل جملة تُفك عربياً داخل الجهاز وتُسلّم نصاً")
+            while (!stopFlag) {
+                val battery = batteryPct(this)
+                if (battery != null && battery < BATTERY_MIN) { stopAwareSleep(30000); continue }
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                if (am.mode == AudioManager.MODE_IN_CALL ||
+                    am.mode == AudioManager.MODE_IN_COMMUNICATION) { stopAwareSleep(2000); continue }
+                if (!continuousMode(this)) break
+
+                val n = audioRecord.read(buf, 0, buf.size)
+                if (n <= 0) { stopAwareSleep(100); continue }
+
+                if (SystemClock.elapsedRealtime() < micCooldownUntilMs) continue
+                utteranceMs += n / bytesPerMs
+
+                if (WakeAudio.rms16(buf, n) < threshold) {
+                    silenceMs += n / bytesPerMs
+                    if (spoke && silenceMs >= SILENCE_STOP_MS) {
+                        val text = jsonTextRaw(recognizer!!.finalResult)
+                        try { recognizer!!.reset() } catch (_: Exception) {}
+                        spoke = false
+                        silenceMs = 0
+                        utteranceMs = 0
+                        if (text != null && text.isNotBlank()) deliverLocal(text)
+                    }
+                    continue
+                }
+                silenceMs = 0
+                if (spoke && utteranceMs > MAX_CONTINUOUS_MS) {
+                    val text = jsonTextRaw(recognizer!!.finalResult)
+                    try { recognizer!!.reset() } catch (_: Exception) {}
+                    spoke = false
+                    silenceMs = 0
+                    utteranceMs = 0
+                    if (text != null && text.isNotBlank()) deliverLocal(text)
+                    continue
+                }
+                if (recognizer!!.acceptWaveForm(buf, n)) {
+                    val text = jsonTextRaw(recognizer!!.result)
+                    try { recognizer!!.reset() } catch (_: Exception) {}
+                    spoke = false
+                    silenceMs = 0
+                    utteranceMs = 0
+                    if (text != null && text.isNotBlank()) deliverLocal(text)
+                } else {
+                    spoke = true
+                }
+            }
+            releaseVoiceFx(fx)
+        } catch (e: Exception) {
+            lastError = "خطأ في الاستماع المستمر المحلي: ${e.message}"
+            stopAwareSleep(3000)
+        } finally {
+            try { recognizer?.close() } catch (_: Exception) {}
+            try { audioRecord?.release() } catch (_: Exception) {}
+            isRunning = false
+        }
+    }
+
+    private fun deliverLocal(text: String) {
+        val clean = ArabicVoice.extractCommand(text)
+        if (clean.isEmpty()) {
+            DeviceControlService.log("الاستماع المستمر: كلمة تنبيه وحدها — تجاهل")
+            return
+        }
+        try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).let {
+            it.startTone(ToneGenerator.TONE_PROP_BEEP, 120); SystemClock.sleep(150); it.release() }
+        } catch (_: Exception) {}
+        micCooldownUntilMs = SystemClock.elapsedRealtime() + 2000L
+        if (deliverCommand(clean, null)) {
+            commandsSent.incrementAndGet()
+            DeviceControlService.log("الاستماع المستمر المحلي: سُلّم «$clean» للوكيل ✓")
+        }
+    }
+
+    private fun attachVoiceFx(rec: AudioRecord): List<AudioEffect> {
+        val fx = ArrayList<AudioEffect>(2)
+        try {
+            AcousticEchoCanceler.create(rec.audioSessionId)?.let { aec ->
+                aec.setEnabled(true)
+                fx.add(aec)
+            }
+        } catch (_: Exception) {}
+        try {
+            NoiseSuppressor.create(rec.audioSessionId)?.let { ns ->
+                ns.setEnabled(true)
+                fx.add(ns)
+            }
+        } catch (_: Exception) {}
+        return fx
+    }
+
+    private fun releaseVoiceFx(fx: List<AudioEffect>) {
+        for (e in fx) {
+            try { e.setEnabled(false) } catch (_: Exception) {}
+            try { e.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun jsonTextRaw(raw: String): String? = try {
+        val text = JSONObject(raw).optString("text", "").trim()
+        text.ifEmpty { null }
+    } catch (_: Exception) {
+        null
+    }
+
     private fun trySpeechCommand(): String? {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return null
         val done = CountDownLatch(1)
@@ -586,7 +831,6 @@ class WakeWordService : Service() {
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 }
                 sr.startListening(intent)
-                // شبكة أمان: إن لم يرجع شيء خلال ٦ ثوان نخسره ونستخدم التسجيل
                 mainHandler.postDelayed({ done.countDown(); try { sr.destroy() } catch (_: Exception) {} }, 6200)
             } catch (e: Exception) {
                 done.countDown()
@@ -596,18 +840,13 @@ class WakeWordService : Service() {
         return out[0]?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    /**
-     * تسجيل الأمر: حتى 8 ثوان، توقف بعد 1.5 ثانية سكون (RMS تحت العتبة).
-     * إصلاح دقة: زمن التسجيل يُحسب من البايتات المقروءة فعلاً (كل قراءة قد
-     * تعيد أقل من حجم المخزن) — كان يفترض 200ms لكل قراءة فيقطع الأمر مبكراً.
-     */
     private fun recordCommand(audioRecord: AudioRecord): ByteArray? {
         try {
             if (audioRecord.state != AudioRecord.STATE_INITIALIZED) return null
             audioRecord.startRecording()
             val pcm = ByteArrayOutputStream()
-            val buf = ByteArray(3200)  // 200ms كحد أقصى في كل قراءة
-            val bytesPerMs = SAMPLE_RATE / 1000 * 2   // 16kHz × قناة × PCM16
+            val buf = ByteArray(3200)
+            val bytesPerMs = SAMPLE_RATE / 1000 * 2
             var totalMs = 0L
             var silenceMs = 0L
             val threshold = silenceRms(this)
@@ -626,7 +865,7 @@ class WakeWordService : Service() {
             }
             try { audioRecord.stop() } catch (_: Exception) {}
             val bytes = pcm.toByteArray()
-            if (bytes.size < SAMPLE_RATE / 2) return null   // أقل من نصف ثانية — بلا أمر
+            if (bytes.size < SAMPLE_RATE / 2) return null
             return WakeAudio.buildWav(bytes)
         } catch (e: Exception) {
             lastError = "فشل تسجيل الأمر: ${e.message}"
@@ -634,11 +873,6 @@ class WakeWordService : Service() {
         }
     }
 
-    // ================= التسليم للوكيل (الوحدة 1 — إصلاح جذر «الوكيل غير متصل») =================
-
-    /**
-     * زر «إعادة إرسال الأمر» من إشعار الفشل — آخر أمر محفوظ بلا ازدواج تسليم.
-     */
     private fun retryLastCommand() {
         val text = lastCommandText
         val wav = lastCommandWav
@@ -653,15 +887,6 @@ class WakeWordService : Service() {
         Thread { deliverCommand(text, wav) }.also { it.start() }
     }
 
-    /**
-     * التسليم ببوابات الوحدة 1 — القرارات كلها في BridgeClient.Delivery (نقية مختبرة):
-     * ١) بوابة الصحة أولاً: GET /health بلا رمز (فورية ثم 500ms → 1s → 2s).
-     * ٢) رمز إقران طازج يُقرأ قبل كل POST من SharedPreferences (لا نسخة قديمة).
-     * ٣) دورة إرسال كل 3 ثوان حتى 30 ثانية (الوكيل قد يُحيا خلالها من زر التشغيل).
-     * ٤) 401 → إعادة قراءة الرمز ومحاولة فورية واحدة ثم رسالة إقران صريحة.
-     * ٥) 404 → إيقاف فوري برسالة «حدّث الوكيل» (تطبيق حديث مع وكيل قديم).
-     * ٦) فشل كامل → إشعار «أمرك لم يصل» مع زرّي [إعادة إرسال الأمر][تشغيل الوكيل].
-     */
     private fun deliverCommand(text: String?, wav: ByteArray?): Boolean {
         lastCommandText = text
         lastCommandWav = wav
@@ -673,16 +898,14 @@ class WakeWordService : Service() {
             while (!stopFlag &&
                    SystemClock.elapsedRealtime() - startedAt < BridgeClient.COMMAND_RETRY_WINDOW_MS &&
                    machine.beginCycle()) {
-                // ١) بوابة الصحة: أول دورة بتراجع كامل (500ms → 1s → 2s) والبقية فحص سريع
                 val healthy = if (firstCycle) awaitHealthGate() else pingHealthOnce()
                 firstCycle = false
                 val res = if (healthy) postToTermux(text, wav)
                           else BridgeClient.PostResult(BridgeClient.Outcome.Dead, null)
-                // ٢) قرار الآلة النقية بعد كل نتيجة
                 when (val action = machine.afterPost(res.outcome)) {
                     is BridgeClient.Delivery.Action.Delivered -> {
                         lastError = ""
-                        lastCommandWav = null   // نجح — حرّر الصوت المحفوظ
+                        lastCommandWav = null
                         return true
                     }
                     is BridgeClient.Delivery.Action.Abort -> {
@@ -690,7 +913,6 @@ class WakeWordService : Service() {
                         return false
                     }
                     BridgeClient.Delivery.Action.RetryNowWithFreshToken -> {
-                        // 401: أعد قراءة الرمز (ربما جُدِّد للتو) وأرسل فورية واحدة
                         tokenHolder.invalidate()
                         val quick = postToTermux(text, wav)
                         when (val quickAction = machine.afterPost(quick.outcome)) {
@@ -717,7 +939,6 @@ class WakeWordService : Service() {
         }
     }
 
-    /** إشعار فشل التسليم بسبب محدد + أزرار الإصلاح (الوحدة 1) */
     private fun failDelivery(outcome: BridgeClient.Outcome) {
         lastError = BridgeClient.outcomeTitle(outcome)
         DeviceControlService.log(
@@ -725,7 +946,6 @@ class WakeWordService : Service() {
         WakeNotifier.notifyCommandFailed(this, outcome)
     }
 
-    /** فحص صحة واحد: GET /health بلا رمز — 200 = الوكيل حي (لا يرفضها الوكيل v7+) */
     private fun pingHealthOnce(): Boolean = try {
         val conn = URL(BridgeClient.HEALTH_URL).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"
@@ -734,10 +954,6 @@ class WakeWordService : Service() {
         try { conn.responseCode == 200 } finally { conn.disconnect() }
     } catch (_: Exception) { false }
 
-    /**
-     * بوابة الصحة قبل أول إرسال: محاولة فورية ثم 3 إعادات بتراجع 500ms → 1s → 2s —
-     * يغطي سيناريو «سامسونج أوقف الوكيل لحظة نطق كلمة التنبيه ثم يُحيا».
-     */
     private fun awaitHealthGate(): Boolean {
         if (pingHealthOnce()) return true
         for (delay in BridgeClient.HEALTH_BACKOFF_MS) {
@@ -748,7 +964,6 @@ class WakeWordService : Service() {
         return false
     }
 
-    /** إرسال واحد إلى /wake-command — يرجع النتيجة مصنفة (لا استثناء مبتلع بلا سبب) */
     private fun postToTermux(text: String?, wav: ByteArray?): BridgeClient.PostResult {
         var conn: HttpURLConnection? = null
         return try {
@@ -769,17 +984,12 @@ class WakeWordService : Service() {
                 conn.inputStream.bufferedReader().use { it.readText() } else null
             BridgeClient.PostResult(BridgeClient.classify(code), respBody)
         } catch (_: Exception) {
-            // لا اتصال أصلاً (الوكيل متوقف) — صنف Dead يفعّل إعادة المحاولة المجدولة
             BridgeClient.PostResult(BridgeClient.Outcome.Dead, null)
         } finally {
             conn?.disconnect()
         }
     }
 
-    /**
-     * مستمع تفضيلات (الوحدة 1): أي تغيير في ملف رمز الإقران يُبطل المخزون —
-     * فالطلب التالي يقرأ الرمز الجديد حتى لو تغيّر لحظة إرسال الطلب السابق.
-     */
     private fun registerTokenListener() {
         if (prefsListener != null) return
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -791,13 +1001,6 @@ class WakeWordService : Service() {
         prefsListener = listener
     }
 
-    // ================= المعايرة (POST /wake {"action":"calibrate"}) =================
-
-    /**
-     * --wake-calibrate: نقيس أرضية الضجيج المحيط (٣ ثوان صمت) ونضبط حد السكون
-     * أربع أضعافها (مع حد أدنى) — فلا ينقطع تسجيل الأمر في غرفة هادئة، ولا
-     * يمتد في الشارع. يرجع القياسات لعرضها.
-     */
     fun calibrate(): JSONObject {
         val bufSize = maxOf(AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
@@ -841,8 +1044,6 @@ class WakeWordService : Service() {
         null
     }
 
-    // ================= الخدمة الأمامية والإشعار =================
-
     private fun startForegroundWithNotification() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (android.os.Build.VERSION.SDK_INT >= 26) {
@@ -856,7 +1057,6 @@ class WakeWordService : Service() {
             if (android.os.Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         val builder = if (android.os.Build.VERSION.SDK_INT >= 26)
             Notification.Builder(this, CHANNEL_ID) else @Suppress("DEPRECATION") Notification.Builder(this)
-        // وضع الاستماع المستمر: نص الإشعار يعكس الوضع (بلا كلمة تنبيه)
         val continuous = continuousMode(this)
         val notification = builder
             .setContentTitle(if (continuous) "إيكو يستمع باستمرار" else "إيكو يستمع لـ «يا إيكو»")
@@ -877,7 +1077,6 @@ class WakeWordService : Service() {
     }
 }
 
-/** فحص صلاحية الميكروفون (منطق مستقل لاختباره) */
 object WakeAudioPermission {
     fun granted(context: Context): Boolean =
         context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
