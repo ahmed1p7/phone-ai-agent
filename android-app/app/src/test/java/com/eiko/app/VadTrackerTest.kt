@@ -20,7 +20,7 @@ class VadTrackerTest {
         override fun probability(pcm: ShortArray): Float = p
     }
 
-    private fun chunk(samples: Int) = ShortArray(samples) { 100 }
+    private fun chunk(samples: Int) = ShortArray(samples) { 100.toShort() }
 
     @Test
     fun `speech starts after two windows above enter threshold`() {

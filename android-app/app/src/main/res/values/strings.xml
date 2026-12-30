@@ -203,7 +203,6 @@
     <string name="widget_mic_desc">زر الميكروفون</string>
     <string name="widget_hands_free_desc">تفعيل الوضع الحُر</string>
     <string name="widget_status_ready">إيكو جاهز</string>
-    <string name="orb_desc">زر إيكو العائم</string>
     <string name="bar_stop">إيقاف المهمة</string>
     <string name="task_input_hint">اكتب مهمتك أو اضغط الميكروفون</string>
     <string name="btn_start_task">ابدأ</string>
