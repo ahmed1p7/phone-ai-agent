@@ -39,8 +39,10 @@
 
 **التشغيل بدون Termux (قسم 3)**
 - Chaquopy 17.2.0 يضمّن CPython 3.11 داخل APK؛ مهمة Gradle `syncEikoPython`
-  تنسخ وحدات `termux/*.py` (قائمة بيضاء) عند البناء فلا نسختين من الحقيقة،
-  و`syncEikoAssets` يضمّن `config.json` كأصل.
+  تنسخ كل وحدات `termux/*.py` (ما عدا ملفات الاختبار) عند البناء فلا نسختين
+  من الحقيقة ولا تنقص وحدة يستوردها الوكيل، و`syncEikoAssets` يضمّن
+  `config.json` كأصل. (في v1066 كانت هناك قائمة بيضاء ناقصة أغفلت asr وdaemon
+  وvoice وwhatsapp وplanner، فتعطّل الوكيل داخل الحزمة — صُحّح في v1067.)
 - `PyWorkerService.kt` في عملية منفصلة `:pyworker` (FGS specialUse) — انهيار
   السكريبت لا يُسقط الواجهة؛ يشغّل `eiko_embed.py` الذي يبدأ الوكيل على
   127.0.0.1:8090 بنفس نقاط النهاية (POST /wake-command + GET /health).

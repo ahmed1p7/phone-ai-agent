@@ -50,8 +50,15 @@ class PyWorkerService : Service() {
 
     private fun startForegroundWithNotification() {
         val n = buildNotification()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(NOTIFICATION_ID, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(NOTIFICATION_ID, n)
+        } catch (e: Throwable) {
+            // احتياط: بعض الأنظمة ترفض النوع المdeclared — نبقى أماميين بالنوع العام
+            try { startForeground(NOTIFICATION_ID, n) } catch (e2: Throwable) {
+                DeviceControlService.log("عامل بايثون: تعذر الإشعار الأمامي — ${e2.message}")
+            }
+        }
     }
 
     private fun buildNotification(): Notification {
@@ -91,9 +98,14 @@ class PyWorkerService : Service() {
                 val ok = LlamaServerLauncher.start(this)
                 if (!ok) DeviceControlService.log("النموذج غير جاهز (${LlamaServerLauncher.status}) — الصوت يعمل")
             }, "eiko-llama-start").start()
-        } catch (e: Exception) {
-            running = false; lastError = e.message ?: e.javaClass.simpleName
-            DeviceControlService.log("عامل بايثون: فشل البدء — $lastError")
+        } catch (e: Throwable) {
+            // الطرفية (PyException أو خطأ تحميل مثل UnsatisfiedLinkError): نسجّل
+            // السبب ونوقف الخدمة بهدوء بدل انهيار العملية وحلقة «التطبيق يتوقف».
+            running = false
+            lastError = "${e.javaClass.simpleName}: ${e.message ?: ""}".trim()
+            try { DeviceControlService.log("عامل بايثون: تعذر البدء — $lastError") } catch (_: Throwable) {}
+            stopForeground(true)
+            stopSelf()
         }
     }
 

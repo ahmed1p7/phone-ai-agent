@@ -96,8 +96,8 @@ class MainActivity : AppCompatActivity() {
         }
         // Eiko-Dive 3 — التشغيل بلا Termux: خدمة البقاء تشغّل عامل بايثون
         // المضمّن والنموذج المحلي داخل التطبيق نفسه
-        EikoDaemonService.requestStart(this)
-        renderRecentTasks()
+        safely("خدمة البقاء") { EikoDaemonService.requestStart(this) }
+        safely("قائمة المهام") { renderRecentTasks() }
 
         accStatus = findViewById(R.id.accStatus)
         serverStatus = findViewById(R.id.serverStatus)
@@ -172,12 +172,12 @@ class MainActivity : AppCompatActivity() {
         // الميزة 5 — خدمة البقاء الأمامية: إشعار دائم + قفل إيقاظ جزئي
         // يحميان وكيل Termux من قتل النظام مع إطفاء الشاشة (Samsung A54)
         if (!KeepAliveService.active) {
-            KeepAliveService.requestStart(this)
+            safely("خدمة البقاء (القديمة)") { KeepAliveService.requestStart(this) }
         }
 
         // فحص دوري للتحديثات (WorkManager — كل 6 ساعات افتراضياً) + فحص صامت الآن
-        UpdateScheduler.schedule(this)
-        checkForUpdates(false)
+        safely("جدولة التحديثات") { UpdateScheduler.schedule(this) }
+        safely("فحص التحديثات") { checkForUpdates(false) }
 
         // الوحدة 1 — زر «تشغيل الوكيل» من إشعار فشل التسليم: افتح Termux وشغّل الوكيل
         if (intent?.getBooleanExtra(TermuxLauncher.EXTRA_START, false) == true) {
@@ -185,7 +185,16 @@ class MainActivity : AppCompatActivity() {
             DeviceControlService.log("تشغيل الوكيل: ${TermuxLauncher.startAgent(this)}")
         }
 
-        refresh()
+        safely("تحديث الحالة") { refresh() }
+    }
+
+    /** تشغيل آمن: فشل أي خطوة اختيارية عند الفتح يُسجَّل ولا يوقف الشاشة */
+    private inline fun safely(tag: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            try { DeviceControlService.log("$tag: ${e.javaClass.simpleName}: ${e.message}") } catch (_: Throwable) {}
+        }
     }
 
     /**

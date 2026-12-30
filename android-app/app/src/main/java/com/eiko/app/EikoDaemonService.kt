@@ -43,16 +43,23 @@ class EikoDaemonService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
-        startForegroundWithNotification()
-        acquireWakeLock()
-        active = true
-        DeviceControlService.log("خدمة البقاء: تعمل (إشعار دائم + قفل إيقاظ جزئي)")
+        try {
+            createChannel()
+            startForegroundWithNotification()
+            acquireWakeLock()
+            active = true
+            DeviceControlService.log("خدمة البقاء: تعمل (إشعار دائم + قفل إيقاظ جزئي)")
+        } catch (e: Throwable) {
+            // لا تدع فشل الإشعار/القفل يوقف التطبيق عند الفتح — سجّل واستمر
+            try { DeviceControlService.log("خدمة البقاء: تحذير بدء — ${e.javaClass.simpleName}: ${e.message}") } catch (_: Throwable) {}
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopAll(); return START_NOT_STICKY }
-        if (!PyWorkerService.running) PyWorkerService.requestStart(this)
+        if (!PyWorkerService.running) {
+            try { PyWorkerService.requestStart(this) } catch (_: Throwable) {}
+        }
         return START_STICKY
     }
 
@@ -64,8 +71,14 @@ class EikoDaemonService : Service() {
 
     private fun startForegroundWithNotification() {
         val n = buildNotification()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(NOTIFICATION_ID, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(NOTIFICATION_ID, n)
+        } catch (e: Throwable) {
+            try { startForeground(NOTIFICATION_ID, n) } catch (e2: Throwable) {
+                DeviceControlService.log("خدمة البقاء: تعذر الإشعار الأمامي — ${e2.message}")
+            }
+        }
     }
 
     private fun buildNotification(): Notification {

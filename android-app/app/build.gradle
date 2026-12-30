@@ -4,20 +4,17 @@ plugins {
     id 'com.chaquo.python'
 }
 
-// Eiko-Dive 3.1 — مصدر واحد للحقيقة: وحدات بايثون الوكيل في termux/ تُنسخ
-// عند البناء (قائمة بيضاء) فلا تكرار يدوي ولا اختبارات في الحزمة.
-def eikoPythonFiles = [
-        'eiko.py', 'brain.py', 'router.py', 'executor.py', 'phone.py', 'learning.py',
-        'memory_layers.py', 'security.py', 'consent.py', 'paths.py', 'context.py',
-        'helpers.py', 'app_registry.py', 'local_models.py', 'dive_agent.py',
-        'screen_reader.py', 'action_executor.py', 'local_model.py', 'settle_detector.py',
-        'voice_loop.py', 'safety_gate.py', 'verify_loop.py', 'config.json',
-]
-
+// Eiko-Dive 3.1 — مصدر واحد للحقيقة: كل وحدات بايثون الوكيل في termux/ تُنسخ
+// عند البناء (باستثناء ملفات الاختبار) فلا تنقص وحدة يستوردها الوكيل —
+// القائمة البيضاء السابقة أغفلت وحدات asr وdaemon وvoice وwhatsapp وplanner
+// فتعطّل الوكيل داخل الحزمة.
 tasks.register('syncEikoPython', Copy) {
     description 'Eiko-Dive: نسخ وحدات بايثون الوكيل'
     group 'eiko'
-    from('../../termux') { include eikoPythonFiles }
+    from('../../termux') {
+        include '*.py', 'config.json'
+        exclude 'test_*.py'
+    }
     into layout.buildDirectory.dir('generated/eiko-python')
 }
 
