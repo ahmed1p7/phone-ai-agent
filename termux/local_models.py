@@ -276,7 +276,7 @@ def managed_status():
 
 def _chat(port, system, user_text, image_b64=None, timeout=120, retries=3):
     """
-    محادثة واحدة مع خادم llama.cpp (متوافق مع OpenAI /v1/chat/completions)
+    محادثة واحدة مع خادم llama.cpp المحلي (الصيغة الشائعة /v1/chat/completions)
     مع إعادة محاولة ذكية عند 503/400 (الخادم يتحمل النموذج بعد):
     تهدئة تصاعدية 0.5/1/2 ثانية، وبينها فحص /health لخادم llama.
     رسالة الخطأ النهائية عربية واضحة بدل HTTP Error خام.
