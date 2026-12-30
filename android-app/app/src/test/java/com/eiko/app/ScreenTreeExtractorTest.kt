@@ -14,11 +14,11 @@ class ScreenTreeExtractorTest {
     private fun element(
         id: Int, role: String = "button", label: String = "زر",
         x: Int = 100, y: Int = 200, click: Boolean = true,
-        text: String = "", enabled: Boolean = true,
+        text: String = "", enabled: Boolean = true, editable: Boolean = false,
     ) = ScreenTreeExtractor.Element(
         nodeId = id, role = role, label = label, value = text,
         x = x, y = y, enabled = enabled,
-        clickable = click, editable = false, scrollable = false, password = false,
+        clickable = click, editable = editable, scrollable = false, password = false,
     )
 
     @Test
@@ -26,7 +26,7 @@ class ScreenTreeExtractorTest {
         val elements = listOf(
             element(10, role = "text", label = "عنوان", click = false),
             element(11, role = "button", label = "إرسال"),
-            element(12, role = "field", label = "بحث", click = false),
+            element(12, role = "field", label = "بحث", click = false, editable = true),
         )
         val marks = ScreenTreeExtractor.buildMarks(elements)
         // النص غير القابل للتفاعل لا يُرقَّم — يبقى الزر والحقل

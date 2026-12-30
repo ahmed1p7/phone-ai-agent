@@ -58,15 +58,16 @@ class VadTrackerTest {
 
     @Test
     fun `millisecond counters track speech and silence`() {
-        val vad = FakeVad(0.9f)
+        val vad = FakeVad(0.1f)
         val tracker = VadTracker(vad, enterThreshold = 0.55f, exitThreshold = 0.35f)
-        tracker.feed(chunk(1024), 0, 1024) // START
+        tracker.feed(chunk(512), 0, 512)   // نافذة هدوء قبل الكلام
+        assertEquals(32L, tracker.silenceMs)
+        vad.p = 0.9f
+        tracker.feed(chunk(1024), 0, 1024) // بداية الكلام (صفر العدادات)
         tracker.feed(chunk(512), 0, 512)   // 32ms كلام
         assertEquals(32L, tracker.speechMs)
-        vad.p = 0.1f
-        tracker.feed(chunk(512), 0, 512)   // 32ms هدوء
-        assertEquals(32L, tracker.silenceMs)
-        assertEquals(0.1f, tracker.lastProbability, 0.0001f)
+        assertEquals(0L, tracker.silenceMs)
+        assertEquals(0.9f, tracker.lastProbability, 0.0001f)
     }
 
     @Test

@@ -111,8 +111,9 @@ object ScreenTreeExtractor {
         val e = mark.element
         val sb = StringBuilder("#").append(mark.n).append(' ').append(e.role)
         if (e.label.isNotEmpty()) sb.append(" \"").append(e.label.replace("\"", "'")).append('"')
-        if (e.value.isNotEmpty()) sb.append(" = \"").append(e.value.replace("\"", "'")).append('"')
-        sb.append(" (").append(e.x).append(',').append(e.y).append(')')
+        // حجب قيم كلمات المرور من سطر العلامة دائماً — لا تعتمد على نداء الجسر
+        if (e.value.isNotEmpty() && !e.password) sb.append(" = \"").append(e.value.replace("\"", "'")).append('"')
+        sb.append(" (").append(e.x).append(", ").append(e.y).append(')')
         for (f in e.flags) sb.append(" [").append(f).append(']')
         return sb.toString()
     }
