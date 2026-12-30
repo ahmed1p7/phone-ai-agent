@@ -5,6 +5,10 @@ pluginManagement {
         // مرايا احتياطية عند تقييد central — لخطوط البناء
         maven { url 'https://repo.maven.apache.org/maven2' }
         maven { url 'https://maven.aliyun.com/repository/public' }
+        // مرآة Maven Central على Google — تخدم معظم Central عند تقييد repo1
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+        // مستودع Chaquopy الرسمي (وقت تشغيل بايثون المضمّن)
+        maven { url 'https://chaquo.com/maven' }
         gradlePluginPortal()
     }
 }
@@ -14,6 +18,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+        maven { url 'https://chaquo.com/maven' }
     }
 }
 

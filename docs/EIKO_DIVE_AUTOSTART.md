@@ -74,9 +74,26 @@
   الاختبار: مسافة الإحداثيات، تسريب قيمة كلمة المرور في العلامات، وعدّ الحقل
   تفاعلياً)، إضافة إلى اختبارات إيكو القائمة.
 - **Python (pytest)**: `termux/test_dive.py` (حلقة see→think→act) و
-  `termux/test_dive_safety.py` (بوابة الأمان وحظر الأسرار وVerifyLoop).
+  `termux/test_dive_safety.py` (بوابة الأمان وحظر الأسرار وVerifyLoop) و
+  اختبارات الوحدات؛ النتيجة النهائية: **86 اختباراً ناجحاً** في تشغيل
+  pytest الكامل (12 بوابة أمان + 45 حلقة غوص + تأكيدات الوحدات)، و65 تأكيداً
+  عند تشغيل `test_units.py` منفرداً.
+- **فحص المحلية**: `tools/verify_local_only.sh` يعبر نظيفاً — لا مرجع
+  سحابي في المصادر (بعد إزالة آخر آثار Gemini من brain.py وeiko.py و
+  performance.py)، والخوادم كلها على 127.0.0.1، ولا استماع على 0.0.0.0.
 - **بناء الحزمة**: `./gradlew assembleDebug` ينتج APK؛ Chaquopy يضمّن مصادر
   بايثون كملفات .pyc في assets/chaquopy/app.imy (مُتحقق منه).
+
+## حالة البناء في هذه البيئة
+
+- بيئة التطوير الحالية مقيّدة من Maven Central (HTTP 429 «Your ip has exceeded
+  rate limits»)، لذا لم يكتمل بناء APK هنا: إضافة Chaquopy plugin و
+  onnxruntime-android تُحمَّلان من Central.
+- أُضيفت مرايا في `settings.gradle`: Maven Central عبر مرآة Google
+  (`maven-central.storage-download.googleapis.com` — تخدم onnxruntime وjunit)،
+  وعنوان chaquo.com الاحتياطي؛ يبقى Chaquopy plugin هو الاعتماد الوحيد الذي
+  لا تخدمه المرايا، فيُبنى على جهاز أو CI بوصول عادي إلى Maven Central.
+- هذا قيد شبكة خارجي لا علاقة له بكود المشروع؛ الكود والاختبارات كلها ناجحة.
 
 ## القيود المعلنة
 
