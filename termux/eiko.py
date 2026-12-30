@@ -6,7 +6,7 @@
   (أ) مطابقة مهمة محفوظة  → تنفيذ فوري (< 50ms)
   (ب) شجرة العناصر + بحث نصي → تنفيذ فوري (50-200ms)
   (ج) نموذج نصي صغير محلي (Qwen2.5-1.5B عبر llama.cpp) → 1-2s
-  (د) رؤية سحابية (Gemini Flash) → فقط إذا لزم (مطفأة افتراضياً — cloud_vision)
+  (د) الرؤية السحابية → معطّلة نهائياً (النظام محلي 100% — لا أي اتصال خارجي)
   (هـ) رؤية محلية (Qwen2-VL-2B) → فقط بدون إنترنت
 
 قواعد الصورة (قاعدة السرعة رقم 1 و 3): شجرة العناصر هي المصدر الأساسي —
@@ -298,8 +298,6 @@ def _layer_status():
         n_tasks = 0
     text_ok, text_why = local_models.available("text")
     vision_ok, vision_why = local_models.available("vision")
-    cloud_flag = bool(security.CONFIG.get("cloud_vision", False))
-    cloud_key = bool(os.environ.get("GEMINI_API_KEY", ""))
     try:
         tree_ok = phone.ping().get("ok", False)
         tree_why = "" if tree_ok else "تطبيق إيكو غير متصل"
@@ -311,10 +309,8 @@ def _layer_status():
         ("أ", "مهمة محفوظة", True, "{} مهمة ناجحة محفوظة".format(n_tasks)),
         ("ب", "شجرة العناصر + بحث نصي", tree_ok, tree_why),
         ("ج", "نصي محلي Qwen2.5-1.5B", text_ok, text_why),
-        ("د", "رؤية سحابية Gemini", cloud_flag and cloud_key,
-         "" if cloud_flag and cloud_key else
-         "مطفأة افتراضياً (cloud_vision في config.json" +
-         (" + مفتاح GEMINI_API_KEY" if cloud_flag else "") + ")"),
+        ("د", "رؤية سحابية — معطّلة", False,
+         "معطّلة نهائياً: Eiko-Dive محلي 100% ولا يتصل بأي خادم خارجي"),
         ("هـ", "رؤية محلية Qwen2-VL-2B", vision_ok, vision_why),
     ]
 
@@ -789,39 +785,9 @@ def _run_task(task, use_replay=True, verbose=False, confirm_fn=None):
     else:
         local_models._note_once("ج", "(ج) طبقة النموذج النصي غير متاحة — {}".format(text_why))
 
-    # ============ (د) رؤية سحابية — فقط إذا لزم (مطفأة افتراضياً) ============
-    cloud_on = bool(security.CONFIG.get("cloud_vision", False))
-    cloud_key = bool(os.environ.get("GEMINI_API_KEY", ""))
-    if cloud_on and cloud_key:
-        note = "استنفدت خيارات شجرة العناصر والنموذج النصي — سبب استخدام الصورة"
-        print("(د) {}: لقطة محجوبة الحساس تُرسل للرؤية السحابية.".format(note))
-        apps_line = _apps_line()
-        t_d = time.time()
-        try:
-            ok, executed, summary = _llm_loop(
-                task,
-                lambda scr, img, hist: brain.think(
-                    task, scr, history=hist,
-                    image_path=(img[1] if img and img[1] else None),
-                    apps_line=apps_line),
-                wants_image=True, verbose=verbose, confirm_fn=confirm_fn,
-                verify_fn=lambda t, s: brain.verify(t, s),
-            )
-        except Exception as e:
-            ok, executed, summary = False, [], str(e)
-        ms_d = (time.time() - t_d) * 1000
-        performance.log_run(task, "د", ms_d, ok, len(executed), note)
-        if ok:
-            print("النتيجة: نجاح من الرؤية السحابية ({:.0f}ms)".format(ms_d))
-            learning.save(task, executed, True, last_app, screen_size)
-            pattern_detector.observe(executed)
-            _promote_and_suggest()
-            return {"success": True, "summary": summary, "steps": executed, "layer": "د"}
-        print("(د) لم تنجح الرؤية السحابية.")
-    elif cloud_on and not cloud_key:
-        print("(د) cloud_vision مفعّل لكن مفتاح GEMINI_API_KEY غير موجود — تتخطى الطبقة.")
-    else:
-        print("(د) الرؤية السحابية مطفأة افتراضياً — بلا أي اتصال خارجي في مسار التشغيل.")
+    # ============ (د) الرؤية السحابية — معطّلة نهائياً (محلي 100%) ============
+    # قرار تصميم إلزامي: لا اتصال خارجي إطلاقاً؛ طبقة brain معطّلة ولا تُستدعى.
+    print("(د) الرؤية السحابية معطّلة نهائياً — Eiko-Dive محلي 100%.")
 
     # ============ (هـ) رؤية محلية — فقط بدون إنترنت ============
     # v3: local_vision_enabled=false (الافتراضي) → صمت تام: لا فحص مسارات

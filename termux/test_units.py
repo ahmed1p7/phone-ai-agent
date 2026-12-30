@@ -38,6 +38,17 @@ import voice
 import brain
 import paths
 import asr
+
+# عزل البيانات: ملفات اختبار أخرى (مثل test_dive) تُستورد قبل هذا الملف في
+# pytest فتثبّت مجلدها المؤقت داخل وحدة paths؛ نعيد التوجيه إلى مجلدنا النظيف.
+paths.DATA_DIR = TEST_DATA
+# نفس العزل لملف الأسرار: الوحدة تقرأ متغير البيئة عند الاستيراد الأول فقط.
+secrets_store._ENV_FILE = TEST_SECRETS
+# عزل سجل الأداء: قد تسجّل ملفات أخرى عمليات في السجل قبل تشغيل هذا الملف،
+# فيتلف عدّ «3 عمليات». نوجّه السجل إلى ملف مؤقت نظيف خاص بهذا الملف.
+paths.PERF_LOG = os.path.join(TEST_DATA, "performance.log")
+if os.path.exists(paths.PERF_LOG):
+    os.remove(paths.PERF_LOG)
 import app_registry
 import daemon
 import whatsapp
