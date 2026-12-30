@@ -12,7 +12,7 @@ import com.chaquo.python.android.AndroidPlatform
 /**
  * Eiko-Dive 3.1 — عامل بايثون: Chaquopy يشغّل CPython 3.11 مضمّناً داخل APK
  * بلا Termux وبلا شبكة، في عملية منفصلة :pyworker حتى لا تتجمد الواجهة ولو
- * علّق السكربت. المصدر واحد: termux/*.py يُنسخ عند البناء (syncEikoPython).
+ * علّق السكربت. المصدر واحد: ملفات termux العربية (py) تُنسخ عند البناء (syncEikoPython).
  */
 class PyWorkerService : Service() {
     companion object {
