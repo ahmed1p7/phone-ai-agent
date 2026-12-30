@@ -123,6 +123,14 @@ tasks.matching { it.name == 'preBuild' }.configureEach {
     dependsOn 'syncEikoPython', 'syncEikoAssets'
 }
 
+// Chaquopy يقرأ sourceDir المولّد؛ نعلن التبعية صراحةً (متطلبات التحقق في Gradle 8+)
+// حتى لا يسبق دمج المصادر مهمة النسخ.
+tasks.matching {
+    it.name == 'mergeDebugPythonSources' || it.name == 'mergeReleasePythonSources'
+}.configureEach {
+    dependsOn 'syncEikoPython'
+}
+
 dependencies {
     // خادم HTTP المصغر الذي يستقبل أوامر وكيل بايثون
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
